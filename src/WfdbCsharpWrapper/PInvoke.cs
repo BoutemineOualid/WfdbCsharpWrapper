@@ -32,6 +32,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace WfdbCsharpWrapper
@@ -39,6 +40,10 @@ namespace WfdbCsharpWrapper
     public class PInvoke
     {
         internal const string WfdbPath = "wfdb";
+
+        // WFDB retains a pushed-back annotation's auxiliary pointer until it reads or closes the stream.
+        private static readonly List<(int Annotator, byte[] Buffer)> pushedBackBuffers = new();
+        private static bool hasLargeTimeUngetann = true;
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "adumuv")]
         public static extern int adumuv(int s, int a);
@@ -50,10 +55,24 @@ namespace WfdbCsharpWrapper
         public static extern IntPtr anndesc(int code);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "annopen")]
-        public static extern int annopen(string record, [In, Out] Annotator[] aiarray, int nann);
+        private static extern int AnnOpenNative(string record, [In, Out] Annotator[] aiarray, int nann);
+
+        public static int annopen(string record, Annotator[] aiarray, int nann)
+        {
+            int status = AnnOpenNative(record, aiarray, nann);
+            ReleaseReplacedAnnotationBuffers(record);
+            return status;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "annopen")]
-        public static extern int annopen(string record, ref Annotator ai, int nann);
+        private static extern int AnnOpenNative(string record, ref Annotator ai, int nann);
+
+        public static int annopen(string record, ref Annotator ai, int nann)
+        {
+            int status = AnnOpenNative(record, ref ai, nann);
+            ReleaseReplacedAnnotationBuffers(record);
+            return status;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "annstr")]
         public static extern IntPtr annstr(int code);
@@ -92,7 +111,19 @@ namespace WfdbCsharpWrapper
         public static extern double getafreq();
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getann")]
-        public static extern int getann(int an, ref Annotation annot);
+        private static extern int GetAnnNative(int an, out NativeAnnotation annot);
+
+        public static int getann(int an, ref Annotation annot)
+        {
+            int status = GetAnnNative(an, out var native);
+            if (status == 0)
+            {
+                annot = new Annotation(native);
+                ReleasePushedBackBuffer(an);
+            }
+
+            return status;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getbasecount")]
         public static extern double getbasecount();
@@ -125,7 +156,23 @@ namespace WfdbCsharpWrapper
 
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "iannclose")]
-        public static extern void iannclose(int an);
+        private static extern void IAnnCloseNative(int an);
+
+        public static void iannclose(int an)
+        {
+            IAnnCloseNative(an);
+            if (an < 0)
+                return;
+
+            ReleasePushedBackBuffer(an);
+            // Native annotator numbers are compacted when an input stream closes.
+            for (int i = 0; i < pushedBackBuffers.Count; i++)
+            {
+                var entry = pushedBackBuffers[i];
+                if (entry.Annotator > an)
+                    pushedBackBuffers[i] = (entry.Annotator - 1, entry.Buffer);
+            }
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "iannsettime")]
         public static extern int iannsettime(int t);
@@ -176,7 +223,15 @@ namespace WfdbCsharpWrapper
         public static extern int physadu(int s, double v);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "putann")]
-        public static extern int putann(int an, ref Annotation annot);
+        private static extern int PutAnnNative(int an, in NativeAnnotation annot);
+
+        public static int putann(int an, ref Annotation annot)
+        {
+            var native = annot.ToNative(out var buffer);
+            int status = PutAnnNative(an, in native);
+            GC.KeepAlive(buffer);
+            return status;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "putcal")]
         public static extern int putcal(ref CalibrationInfo cal);
@@ -269,7 +324,78 @@ namespace WfdbCsharpWrapper
 
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ungetann")]
-        public static extern int ungetann(int an,ref Annotation annot);
+        private static extern int UngetAnnLegacy(int an, in NativeAnnotation annot);
+
+        [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_ungetann_LL")]
+        private static extern int UngetAnnLargeTime(int an, in LargeTimeAnnotation annot);
+
+        public static int ungetann(int an, ref Annotation annot)
+        {
+            var native = annot.ToNative(out var buffer);
+            if (buffer != null)
+                pushedBackBuffers.EnsureCapacity(pushedBackBuffers.Count + 1);
+
+            int status = PushBackAnnotation(an, in native);
+            if (status == 0)
+            {
+                ReleasePushedBackBuffer(an);
+                if (buffer != null)
+                    pushedBackBuffers.Add((an, buffer));
+            }
+
+            GC.KeepAlive(buffer);
+            return status;
+        }
+
+        private static int PushBackAnnotation(int an, in NativeAnnotation native)
+        {
+            if (hasLargeTimeUngetann)
+            {
+                try
+                {
+                    // The WFDB 10.7.0 legacy shim does not return its status.
+                    var annotation = new LargeTimeAnnotation
+                    {
+                        Time = native.Time.Value,
+                        Type = native.Type,
+                        SubType = native.SubType,
+                        ChannelNumber = native.ChannelNumber,
+                        AnnotatorNumber = native.AnnotatorNumber,
+                        Aux = native.Aux
+                    };
+                    return UngetAnnLargeTime(an, in annotation);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    hasLargeTimeUngetann = false;
+                }
+            }
+
+            return UngetAnnLegacy(an, in native);
+        }
+
+        private static void ReleasePushedBackBuffer(int an)
+        {
+            if (pushedBackBuffers.Count != 0)
+                pushedBackBuffers.RemoveAll(entry => entry.Annotator == an);
+        }
+
+        private static void ReleaseReplacedAnnotationBuffers(string record)
+        {
+            if (!record.StartsWith("+", StringComparison.Ordinal))
+                pushedBackBuffers.Clear();
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LargeTimeAnnotation
+        {
+            internal long Time;
+            internal byte Type;
+            internal byte SubType;
+            internal byte ChannelNumber;
+            internal byte AnnotatorNumber;
+            internal IntPtr Aux;
+        }
 
 
 
@@ -332,7 +458,14 @@ namespace WfdbCsharpWrapper
         public static extern int wfdbgetstart(int s);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbinit")]
-        public static extern int wfdbinit(string record, [In, Out] Annotator[] aiarray, int nann, [In, Out] Signal[] siarray, int nsig);
+        private static extern int WfdbInitNative(string record, [In, Out] Annotator[] aiarray, int nann, [In, Out] Signal[] siarray, int nsig);
+
+        public static int wfdbinit(string record, Annotator[] aiarray, int nann, Signal[] siarray, int nsig)
+        {
+            int status = WfdbInitNative(record, aiarray, nann, siarray, nsig);
+            ReleaseReplacedAnnotationBuffers(record);
+            return status;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbldflags")]
         public static extern IntPtr wfdbldflags();
@@ -347,7 +480,13 @@ namespace WfdbCsharpWrapper
         public static extern void wfdbquiet();
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbquit")]
-        public static extern void wfdbquit();
+        private static extern void WfdbQuitNative();
+
+        public static void wfdbquit()
+        {
+            WfdbQuitNative();
+            pushedBackBuffers.Clear();
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbsetiskew")]
         public static extern void wfdbsetiskew(int s, int skew);
