@@ -43,9 +43,9 @@ namespace WfdbCsharpWrapper
     /// Describes one or more attributes of one or more signals at a given
     /// time.
     /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
     public struct Annotation : IComparable<Annotation>, IEquatable<Annotation>
     {
+        private const int MaxAuxLength = byte.MaxValue;
 
         private CLong time;
         /// <summary>
@@ -132,57 +132,60 @@ namespace WfdbCsharpWrapper
             }
         }
 
-        private IntPtr aux;
+        private byte[] aux;
         /// <summary>
-        /// Gets or sets auxiliary information.
+        /// Gets or sets auxiliary information as ASCII text, up to 255 encoded bytes.
         /// </summary>
         public string Aux
         {
-            get
-            {
-                if (aux == IntPtr.Zero)
-                {
-                    return string.Empty;
-                }
-
-                // Read the length prefix from memory
-                byte ansiLength = Marshal.ReadByte(aux);
-
-                // Read the ANSI string from memory, starting after the length prefix
-                byte[] ansiBytes = new byte[ansiLength];
-                Marshal.Copy(new IntPtr(aux.ToInt64() + 1), ansiBytes, 0, ansiLength);
-
-                // Convert ANSI bytes to a string
-                return Encoding.ASCII.GetString(ansiBytes);
-            }
+            get { return aux == null ? string.Empty : Encoding.ASCII.GetString(aux); }
             set
             {
-                if (aux != IntPtr.Zero)
-                {
-                    // Free the previously allocated memory
-                    Marshal.FreeHGlobal(aux);
-                }
+                if (value != null && Encoding.ASCII.GetByteCount(value) > MaxAuxLength)
+                    throw new ArgumentOutOfRangeException(nameof(value), "Auxiliary data cannot exceed 255 bytes.");
 
-                if (string.IsNullOrEmpty(value))
-                {
-                    aux = IntPtr.Zero;
-                    return;
-                }
-
-                // Calculate the length of the ANSI string
-                byte ansiLength = (byte)value.Length;
-
-                // Allocate memory for the length prefix and ANSI string
-                int totalLength = ansiLength + 1;
-                aux = Marshal.AllocHGlobal(totalLength);
-
-                // Copy the length value to memory
-                Marshal.WriteByte(aux, ansiLength);
-
-                // Copy the ANSI string to memory
-                byte[] ansiBytes = Encoding.ASCII.GetBytes(value);
-                Marshal.Copy(ansiBytes, 0, new IntPtr(aux.ToInt64() + 1), ansiBytes.Length);
+                aux = string.IsNullOrEmpty(value) ? null : Encoding.ASCII.GetBytes(value);
             }
+        }
+
+        internal Annotation(NativeAnnotation annotation)
+        {
+            time = annotation.Time;
+            type = annotation.Type;
+            subType = annotation.SubType;
+            channelNumber = annotation.ChannelNumber;
+            annotatorNumber = annotation.AnnotatorNumber;
+            aux = null;
+
+            if (annotation.Aux != IntPtr.Zero)
+            {
+                aux = new byte[Marshal.ReadByte(annotation.Aux)];
+                Marshal.Copy(annotation.Aux + 1, aux, 0, aux.Length);
+            }
+        }
+
+        internal NativeAnnotation ToNative(out byte[] buffer)
+        {
+            buffer = null;
+            var annotation = new NativeAnnotation
+            {
+                Time = time,
+                Type = type,
+                SubType = subType,
+                ChannelNumber = channelNumber,
+                AnnotatorNumber = annotatorNumber
+            };
+
+            if (aux != null)
+            {
+                // WFDB uses a length prefix, followed by the bytes and a trailing zero.
+                buffer = GC.AllocateArray<byte>(aux.Length + 2, pinned: true);
+                buffer[0] = (byte)aux.Length;
+                aux.CopyTo(buffer, 1);
+                annotation.Aux = Marshal.UnsafeAddrOfPinnedArrayElement(buffer, 0);
+            }
+
+            return annotation;
         }
 
         #region Methods
@@ -241,5 +244,16 @@ namespace WfdbCsharpWrapper
         }
 
         #endregion
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeAnnotation
+    {
+        internal CLong Time;
+        internal byte Type;
+        internal byte SubType;
+        internal byte ChannelNumber;
+        internal byte AnnotatorNumber;
+        internal IntPtr Aux;
     }
 }
