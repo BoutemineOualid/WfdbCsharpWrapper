@@ -1,15 +1,43 @@
-WfdbCsharpWrapper
-=================
-The Wfdb C# Wrapper Library is a .NET library written in C# that encapsulates the WFDB -Waveform Database native interface library. This class library has been developed to allow simplified access to the Waveform databases from any .NET language while offering .NET coding style and standards. It has been tested using both Microsoft's .NET framework and Mono Framework on Linux and Windows Operating Systems.
+# WfdbCsharpWrapper
 
-The code bundle comes with a small set of unit tests along with some sample code that has been ported from the native C bundle. The samples and tests help developers get used to the classes and the underlying architecture of the library.
+WfdbCsharpWrapper is a handwritten C# interface to the native Waveform Database (WFDB) library. Use it to read waveform records, digital samples, and annotations from .NET. The library also exposes low-level C bindings through `PInvoke`.
 
-At this point, the library wraps all the native C functions and their corresponding data structures and allows making calls to the native library using both procedural and OOP coding styles.
+## Build and test
 
-Multithreaded access to the signals' data is not supported because of the limitations of the native library.
+Install the .NET 10 SDK and run these commands from the repository root. The test project supplies WFDB for x64 and arm64 on Linux with glibc, Windows, and macOS. See the [native setup guide](docs/native-setup.md) for other targets and for using the wrapper in an application.
 
-The source code documentation comes from the WFDB Programmer's Guide by George B Moody.
+```sh
+dotnet build WfdbCsharpWrapper.sln
+dotnet test WfdbCsharpWrapper.sln --no-build
+```
 
-For more information on the WFDB Library please visit the official website:
+## Read a local record
 
-http://physionet.org/
+Run this example from the repository root with the native library available to your application. The bundled record `100s` has two ECG channels sampled at 360 Hz.
+
+```csharp
+using System;
+using WfdbCsharpWrapper;
+
+using var waveform = new Record("examples/WfdbCsharpWrapper.Examples/data/100s");
+waveform.Open();
+Console.WriteLine($"{waveform.SamplingFrequency.Value} Hz");
+Console.WriteLine($"First sample on channel 0 is {waveform[0].ReadNext().Adu} ADU");
+```
+
+## Repository layout
+
+| Directory | Contents |
+| --- | --- |
+| [`src/`](src/) | C# wrapper and native bindings |
+| [`tests/`](tests/) | NUnit tests and local WFDB fixtures |
+| [`examples/`](examples/) | C# ports of WFDB examples and sample data |
+| [`docs/`](docs/) | Setup, usage, and interop notes |
+| [`devops/`](devops/) | Test settings shared by local runs and CI |
+
+## Documentation
+
+- [Quickstart](docs/quickstart.md) for reading samples and annotations.
+- [Native setup](docs/native-setup.md) for Linux, Windows, and macOS.
+- [Interop notes](docs/interop.md) for contributors working on the C bindings.
+- [WFDB Programmer’s Guide (PDF)](https://physionet.org/physiotools/wpg/wpg.pdf) and [WFDB format specification](https://wfdb.io/spec/file-structure) for the upstream API and file formats.
