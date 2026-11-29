@@ -4,5 +4,18 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AssemblyName>WfdbCsharpLib</AssemblyName>
     <RootNamespace>WfdbCsharpWrapper</RootNamespace>
+    <PackageId>WfdbCsharpWrapper</PackageId>
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <Authors>Oualid Boutemine</Authors>
+    <Description>Handwritten .NET bindings for reading WFDB records, signals, and annotations.</Description>
+    <RepositoryUrl>https://github.com/BoutemineOualid/WfdbCsharpWrapper</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>nuget.md</PackageReadmeFile>
+    <PackageLicenseExpression>LGPL-2.0-or-later</PackageLicenseExpression>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../docs/nuget.md" Pack="true" PackagePath="/" />
+    <None Include="../../tests/WfdbCsharpWrapper.Tests/native/source/wfdb-10.7.0/COPYING.LIB" Pack="true" PackagePath="/" />
+  </ItemGroup>
 </Project>

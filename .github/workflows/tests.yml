@@ -35,3 +35,56 @@ jobs:
           dotnet-version: '10.0.x'
           architecture: ${{ matrix.architecture }}
       - run: dotnet test WfdbCsharpWrapper.sln --settings devops/tests.runsettings
+
+  package:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - run: bash devops/pack.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wfdb-nuget
+          path: artifacts/nuget/*.nupkg
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: wfdb-nuget
+          path: artifacts/nuget
+      - name: Attach package to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          package=(artifacts/nuget/*.nupkg)
+          if [[ ${#package[@]} != 1 || ! -f ${package[0]} ]]; then
+            echo 'Expected exactly one NuGet package.' >&2
+            exit 1
+          fi
+
+          if assets=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+            if ! grep -Fxq "$(basename "${package[0]}")" <<< "$assets"; then
+              gh release upload "$GITHUB_REF_NAME" "${package[0]}" --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            flags=(--verify-tag --generate-notes)
+            if [[ $GITHUB_REF_NAME == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$GITHUB_REF_NAME" "${package[0]}" --repo "$GITHUB_REPOSITORY" "${flags[@]}"
+          fi

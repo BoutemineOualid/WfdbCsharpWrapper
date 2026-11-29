@@ -40,4 +40,5 @@ Console.WriteLine($"First sample on channel 0 is {waveform[0].ReadNext().Adu} AD
 - [Quickstart](docs/quickstart.md) for reading samples and annotations.
 - [Native setup](docs/native-setup.md) for Linux, Windows, and macOS.
 - [Interop notes](docs/interop.md) for contributors working on the C bindings.
+- [NuGet packages and releases](docs/nuget.md) for downloading, installing, and building packages.
 - [WFDB Programmer’s Guide (PDF)](https://physionet.org/physiotools/wpg/wpg.pdf) and [WFDB format specification](https://wfdb.io/spec/file-structure) for the upstream API and file formats.

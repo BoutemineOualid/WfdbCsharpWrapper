@@ -3,6 +3,7 @@ obj
 .vs
 .idea/
 *.sln.DotSettings.user
+/artifacts/
 /tests/WfdbCsharpWrapper.Tests/native/*/*.pdb
 /tests/WfdbCsharpWrapper.Tests/native/*/*.lib
 /tests/WfdbCsharpWrapper.Tests/native/*/*.dSYM/
