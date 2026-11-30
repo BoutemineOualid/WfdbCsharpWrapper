@@ -487,13 +487,15 @@ namespace WfdbCsharpWrapper
         }
 
         /// <summary>
-        /// Gets the list of all available samples in the current signal
+        /// Enumerates all available samples in the current signal from the beginning.
         /// </summary>
-        /// <returns>A list containing all the available samples.</returns>
+        /// <remarks>The first move of each enumerator resets the signal's read position.</remarks>
+        /// <returns>A sequence containing all available samples.</returns>
         public IEnumerable<Sample> ReadAll()
         {
             this.Seek(0);
-            return ReadToEnd();
+            foreach (var sample in ReadToEnd())
+                yield return sample;
         }
 
         /// <summary>

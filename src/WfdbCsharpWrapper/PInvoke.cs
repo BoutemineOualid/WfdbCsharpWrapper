@@ -60,7 +60,7 @@ namespace WfdbCsharpWrapper
         public static int annopen(string record, Annotator[] aiarray, int nann)
         {
             int status = AnnOpenNative(record, aiarray, nann);
-            ReleaseReplacedAnnotationBuffers(record);
+            ResetReplacedAnnotationStreams(record);
             return status;
         }
 
@@ -70,7 +70,7 @@ namespace WfdbCsharpWrapper
         public static int annopen(string record, ref Annotator ai, int nann)
         {
             int status = AnnOpenNative(record, ref ai, nann);
-            ReleaseReplacedAnnotationBuffers(record);
+            ResetReplacedAnnotationStreams(record);
             return status;
         }
 
@@ -380,10 +380,16 @@ namespace WfdbCsharpWrapper
                 pushedBackBuffers.RemoveAll(entry => entry.Annotator == an);
         }
 
-        private static void ReleaseReplacedAnnotationBuffers(string record)
+        private static void ResetReplacedAnnotationStreams(string record)
         {
             if (!record.StartsWith("+", StringComparison.Ordinal))
-                pushedBackBuffers.Clear();
+                ResetAnnotationStreams();
+        }
+
+        private static void ResetAnnotationStreams()
+        {
+            pushedBackBuffers.Clear();
+            Annotator.ResetOpenAnnotators();
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -463,7 +469,7 @@ namespace WfdbCsharpWrapper
         public static int wfdbinit(string record, Annotator[] aiarray, int nann, Signal[] siarray, int nsig)
         {
             int status = WfdbInitNative(record, aiarray, nann, siarray, nsig);
-            ReleaseReplacedAnnotationBuffers(record);
+            ResetReplacedAnnotationStreams(record);
             return status;
         }
 
@@ -485,7 +491,7 @@ namespace WfdbCsharpWrapper
         public static void wfdbquit()
         {
             WfdbQuitNative();
-            pushedBackBuffers.Clear();
+            ResetAnnotationStreams();
         }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbsetiskew")]

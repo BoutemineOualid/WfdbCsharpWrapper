@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 
 namespace WfdbCsharpWrapper.Test
@@ -7,6 +8,56 @@ namespace WfdbCsharpWrapper.Test
     [TestFixture]
     public class AnnotationTests
     {
+        [Test]
+        public void ReadDecodesKnownWfdbAnnotationBytes()
+        {
+            string directory = $"wfdb-read-{Guid.NewGuid():N}";
+            Directory.CreateDirectory(directory);
+            string record = $"{directory}/known";
+
+            try
+            {
+                // Standard WFDB words are little-endian, with a six-bit code and ten-bit data field.
+                // This fixture is encoded directly from the format so it is independent of putann.
+                File.WriteAllBytes($"{record}.atr",
+                [
+                    0x78, 0x04, // Normal, delta 120
+                    0x00, 0x58, // Note, delta 0
+                    0x07, 0xf4, // SUB 7
+                    0x02, 0xf8, // CHN 2
+                    0x01, 0xf0, // NUM 1
+                    0x03, 0xfc, (byte)'t', (byte)'a', (byte)'g', 0, // AUX "tag" with padding
+                    0x19, 0x14, // PVC, delta 25, retaining channel and annotator number
+                    0x00, 0x00  // End of file
+                ]);
+
+                var reader = new Annotator { Name = "atr", Stat = Stat.Read };
+                reader.Open(record);
+                try
+                {
+                    var actual = reader.ReadNext(4).Select(annotation => (
+                        (int)annotation.Time, (byte)annotation.Type, (byte)annotation.SubType,
+                        annotation.ChannelNumber, annotation.AnnotatorNumber, annotation.Aux)).ToArray();
+                    var expected = new (int Time, byte Type, byte SubType, byte Channel, byte Number, string Aux)[]
+                    {
+                        (120, 1, 0, 0, 0, ""),
+                        (120, 22, 7, 2, 1, "tag"),
+                        (145, 5, 0, 2, 1, "")
+                    };
+
+                    Assert.That(actual, Is.EqualTo(expected));
+                }
+                finally
+                {
+                    reader.Close();
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
         [Test]
         public void AuxiliaryTextCanBeReplacedOnACopy()
         {
