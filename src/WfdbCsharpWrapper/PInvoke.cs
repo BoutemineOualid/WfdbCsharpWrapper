@@ -134,8 +134,9 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getcfreq")]
         public static extern double getcfreq();
 
+        /// <summary>Reads one frame into a buffer sized for the sum of the open input signals' samples per frame.</summary>
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getframe")]
-        public static extern int getframe(int vec);
+        public static extern int getframe([Out] int[] vector);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getifreq")]
         public static extern double getifreq();
@@ -211,7 +212,7 @@ namespace WfdbCsharpWrapper
         public static extern void oannclose(int an);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "osigfopen")]
-        public static extern int osigfopen(Signal[] siarray, int nsig);
+        public static extern int osigfopen([In] Signal[] siarray, int nsig);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "osigopen")]
         public static extern int osigopen(string record, [In, Out] Signal[] siarray, int nsig);
@@ -239,8 +240,9 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "putinfo")]
         public static extern int putinfo(string info);
 
+        /// <summary>Writes one frame from a buffer sized for the sum of the open output signals' samples per frame.</summary>
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "putvec")]
-        public static extern int putvec(int vec);
+        public static extern int putvec([In] int[] vector);
 
 
 
