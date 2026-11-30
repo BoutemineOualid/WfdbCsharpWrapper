@@ -34,6 +34,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace WfdbCsharpWrapper
@@ -131,7 +132,7 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public bool IsOpen
         { 
-            get { return inputAnnotators.Contains(this) || outputAnnotators.Contains(this); }
+            get { return inputAnnotators.Contains(this) || GetOutputAnnotatorNumber(this) >= 0; }
         }
 
         #endregion
@@ -139,14 +140,17 @@ namespace WfdbCsharpWrapper
         #region Methods
 
         /// <summary>
-        /// Opens the annotator associated with the specified record for read access.
+        /// Opens the annotator for the specified record using the access mode in <see cref="Stat"/>.
         /// </summary>
+        /// <remarks>Output modes create the annotation file or replace its existing contents.</remarks>
         /// <param name="record">The name of the record to be opened.</param>
         /// <param name="keepOldOpen">Specifies whether or not you want to keep the already opened annotators in memory.</param>
         public void Open(string record, bool keepOldOpen)
         {
+            ArgumentNullException.ThrowIfNull(record);
             if (IsOpen)
                 throw new InvalidOperationException("Annotator already opened.");
+            ValidateOpen();
             var keepOldAnnotatorsStr = record;
             if (keepOldOpen)
             {
@@ -226,6 +230,44 @@ namespace WfdbCsharpWrapper
             UnregisterAnnotator(this);
         }
 
+        /// <summary>
+        /// Writes an annotation to a stream opened with <see cref="WfdbCsharpWrapper.Stat.Write"/>.
+        /// </summary>
+        /// <remarks>
+        /// Write annotations in ascending order by sample position, signed annotator number, then channel.
+        /// Close the annotator to finish the file.
+        /// </remarks>
+        /// <exception cref="NotSupportedException">The annotator is not open for standard WFDB writing.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The sample position or annotation code is outside the supported range.</exception>
+        /// <exception cref="ArgumentException">The annotation is out of order or duplicates the last position.</exception>
+        /// <exception cref="InvalidOperationException">The native output annotator is closed.</exception>
+        /// <exception cref="IOException">WFDB reports a write failure.</exception>
+        public void Write(Annotation annotation)
+        {
+            int number = GetOutputAnnotatorNumber(this);
+            if (Stat != Stat.Write || number < 0 || outputAnnotators[number].Annotator.Stat != Stat.Write)
+                throw new NotSupportedException("Open the annotator with Stat.Write before writing annotations.");
+
+            var position = (Time: (int)annotation.Time, Number: unchecked((sbyte)annotation.AnnotatorNumber), Channel: annotation.ChannelNumber);
+            if (position.Time < 0)
+                throw new ArgumentOutOfRangeException(nameof(annotation), "The annotation sample position cannot be negative.");
+
+            byte code = annotation.Type;
+            if (code == 0 || code > (byte)AnnotationCode.ACMax)
+                throw new ArgumentOutOfRangeException(nameof(annotation), "The annotation must have a valid WFDB annotation code.");
+
+            var output = outputAnnotators[number];
+            if (output.LastPosition is { } previous && position.CompareTo(previous) <= 0)
+                throw new ArgumentException("Write annotations in ascending order by sample position, annotator number, and channel.", nameof(annotation));
+
+            int status = PInvoke.putann(number, ref annotation);
+            if (status == -2)
+                throw new InvalidOperationException("The native output annotator is closed.");
+            if (status != 0)
+                throw new IOException(Wfdb.LastErrorMessage);
+
+            output.LastPosition = position;
+        }
 
         /// <summary>
         /// Returns the current annotation and moves the reading pointer automatically to the next position.
@@ -358,7 +400,7 @@ namespace WfdbCsharpWrapper
             }
             foreach (var annotator in outputAnnotators)
             {
-                annotatorsToClose.Add(annotator);
+                annotatorsToClose.Add(annotator.Annotator);
             }
 
             foreach (var annotator in annotatorsToClose)
@@ -368,25 +410,40 @@ namespace WfdbCsharpWrapper
         }
 
         /// <summary>
-        /// Opens all available annotators associated with the specified record file.
+        /// Opens the specified annotators for a record. Prefix the record name with '+' to keep earlier streams open.
         /// </summary>
-        /// <param name="annotators">An array holding the returned annotator objects.</param>
+        /// <param name="annotators">The annotators to open.</param>
         /// <param name="record">Record's name.</param>
         public static void OpenAll(Annotator[] annotators, string record)
         {
-            var ret = PInvoke.annopen(record, annotators, (int)annotators.Length);
-
-            if (ret == -3)
-                throw new InvalidOperationException("Failure: Unable to open input annotation file.");
-            else if (ret == -4)
-                throw new InvalidOperationException("Failure: Unable to open output annotation file.");
-            else if (ret == -5)
-                throw new InvalidOperationException("Failure: Illegal Stat specified for annotation file.");
+            ArgumentNullException.ThrowIfNull(annotators);
+            ArgumentNullException.ThrowIfNull(record);
             foreach (var annotator in annotators)
+                annotator.ValidateOpen();
+
+            if (!record.StartsWith("+", StringComparison.Ordinal))
+                PInvoke.annopen(string.Empty, null, 0);
+
+            int opened = 0;
+            try
             {
-                var annot = annotator;
-                RegisterAnnotator(annot);
+                for (; opened < annotators.Length; opened++)
+                    annotators[opened].Open(record);
             }
+            catch
+            {
+                while (opened > 0)
+                    annotators[--opened].Close();
+                throw;
+            }
+        }
+
+        private void ValidateOpen()
+        {
+            if (string.IsNullOrEmpty(Name))
+                throw new InvalidOperationException("Specify an annotator name before opening an annotation file.");
+            if (Stat is not (Stat.Read or Stat.Write or Stat.AhaRead or Stat.AhaWrite))
+                throw new InvalidOperationException("Failure: Illegal Stat specified for annotation file.");
         }
 
         #endregion
@@ -409,8 +466,25 @@ namespace WfdbCsharpWrapper
         #endregion
 
         #region Annotator Numbers Management
-        private static List<Annotator> inputAnnotators = new List<Annotator>();
-        private static List<Annotator> outputAnnotators = new List<Annotator>();
+        private static readonly List<Annotator> inputAnnotators = new List<Annotator>();
+        private static readonly List<OutputAnnotator> outputAnnotators = new List<OutputAnnotator>();
+
+        private sealed class OutputAnnotator(Annotator annotator)
+        {
+            internal Annotator Annotator { get; } = annotator;
+            internal (int Time, sbyte Number, byte Channel)? LastPosition { get; set; }
+        }
+
+        private static int GetOutputAnnotatorNumber(Annotator annotator)
+        {
+            return outputAnnotators.FindIndex(output => output.Annotator.Equals(annotator));
+        }
+
+        internal static void ResetOpenAnnotators()
+        {
+            inputAnnotators.Clear();
+            outputAnnotators.Clear();
+        }
 
         private static int GetAnnotatorNumber(Annotator value)
         {
@@ -420,7 +494,7 @@ namespace WfdbCsharpWrapper
             }
             else
             {
-                return outputAnnotators.IndexOf(value);
+                return GetOutputAnnotatorNumber(value);
             }
         }
 
@@ -432,21 +506,21 @@ namespace WfdbCsharpWrapper
             }
             else
             {
-                outputAnnotators.Add(ann);
+                outputAnnotators.Add(new OutputAnnotator(ann));
             }
         }
 
         private static void UnregisterAnnotator(Annotator ann)
         {
-            if (!inputAnnotators.Contains(ann) && ! outputAnnotators.Contains(ann))
-                return;
             if (ann.Stat == Stat.Read || ann.Stat == Stat.AhaRead)
             {
                 inputAnnotators.Remove(ann);
             }
             else
             {
-                outputAnnotators.Remove(ann);
+                int number = GetOutputAnnotatorNumber(ann);
+                if (number >= 0)
+                    outputAnnotators.RemoveAt(number);
             }
         }
 

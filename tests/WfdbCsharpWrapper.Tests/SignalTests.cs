@@ -376,6 +376,26 @@ namespace WfdbCsharpWrapper.Test
         }
 
         [Test]
+        public void ReadAllSeeksWhenEnumerationStarts()
+        {
+            using (var record = new Record("data/100s"))
+            {
+                record.Open();
+                var signal = record[0];
+                signal.Seek(12);
+
+                var samples = signal.ReadAll();
+                Assert.AreEqual(12, (int)signal.CurrentTime);
+
+                using var enumerator = samples.GetEnumerator();
+                Assert.AreEqual(12, (int)signal.CurrentTime);
+                Assert.IsTrue(enumerator.MoveNext());
+                Assert.AreEqual(signal.InitValue.Adu, enumerator.Current.Adu);
+                Assert.AreEqual(1, (int)signal.CurrentTime);
+            }
+        }
+
+        [Test]
         public void ReadNextCountTest()
         {
             using (var r = new Record("data/100s"))

@@ -210,11 +210,18 @@ namespace WfdbCsharpWrapper
             return !ann1.Equals(ann2);
         }
 
+        /// <summary>
+        /// Compares annotations by sample position. Annotations at the same sample compare as zero.
+        /// </summary>
+        /// <remarks>See <see cref="Annotator.Write(Annotation)"/> for the ordering required when writing a file.</remarks>
         public int CompareTo(Annotation other)
         {
             return this.Time.CompareTo(other.Time);
         }
 
+        /// <summary>
+        /// Determines whether two annotations have the same sample position, type, and annotator number.
+        /// </summary>
         public bool Equals(Annotation other)
         {
             return other.time.Equals(time) && other.type == type && other.annotatorNumber == annotatorNumber;

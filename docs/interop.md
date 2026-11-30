@@ -14,7 +14,7 @@ WFDB keeps state for open files, positions, and frequency conversions in the pro
 
 ## Upstream reference
 
-The managed API focuses on reading records, samples, and annotations. The upstream guides describe the complete C API, including record creation and annotation writing.
+The managed API reads records and samples and supports reading and writing standard WFDB annotations. Use the managed `Annotator` methods throughout an annotation session so the wrapper can track native stream indices. The upstream guides describe the complete C API, including signal and record creation.
 
 - [WFDB Programmer’s Guide (PDF)](https://physionet.org/physiotools/wpg/wpg.pdf)
 - [WFDB Programmer’s Guide (HTML)](https://physionet.org/physiotools/wpg/wpg_toc.htm)
