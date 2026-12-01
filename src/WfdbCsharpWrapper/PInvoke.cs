@@ -423,8 +423,10 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "strecg")]
         public static extern byte strecg(string code);
 
+        public static int strtim(string str) => unchecked((int)GetNativeTime(str).Value);
+
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "strtim")]
-        public static extern int strtim(string str);
+        internal static extern CLong GetNativeTime(string str);
 
 
 

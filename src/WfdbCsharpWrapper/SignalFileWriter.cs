@@ -12,15 +12,18 @@ namespace WfdbCsharpWrapper
     internal sealed class SignalFileWriter : IDisposable
     {
         private readonly string recordName;
-        private readonly string dataPath;
+        private readonly string outputRecordPath;
         private readonly string headerPath;
-        private readonly string stagedDataPath;
+        private readonly string stagedSuffix;
         private readonly string stagedHeaderPath;
+        private OutputFile[] outputFiles = [];
         private string scratchDirectory;
         private string nativeRecordPath;
         private int[] frame;
         private int frameCount;
         private bool disposed;
+
+        private sealed record OutputFile(string NativeName, string ScratchPath, string StagedPath, string Destination);
 
         internal SignalFileWriter(string recordPath)
         {
@@ -33,16 +36,15 @@ namespace WfdbCsharpWrapper
                 if (!char.IsAsciiLetterOrDigit(character) && character != '_')
                     throw new ArgumentException("Use only ASCII letters, digits, and underscores in the record name.", nameof(recordPath));
 
-            dataPath = fullPath + ".dat";
+            outputRecordPath = fullPath;
             headerPath = fullPath + ".hea";
             if (!Directory.Exists(Path.GetDirectoryName(fullPath)))
                 throw new DirectoryNotFoundException("The output directory must already exist.");
-            if (File.Exists(dataPath) || File.Exists(headerPath))
+            if (File.Exists(fullPath + ".dat") || File.Exists(headerPath))
                 throw new IOException("A signal or header file already exists for this record.");
 
-            string suffix = $".{Guid.NewGuid():N}.tmp";
-            stagedDataPath = dataPath + suffix;
-            stagedHeaderPath = headerPath + suffix;
+            stagedSuffix = $".{Guid.NewGuid():N}.tmp";
+            stagedHeaderPath = headerPath + stagedSuffix;
         }
 
         internal void EnsureConfigurable()
@@ -69,6 +71,7 @@ namespace WfdbCsharpWrapper
             return format switch
             {
                 SignalStorageFormat.Sf80Bit => (8, sbyte.MinValue, sbyte.MaxValue),
+                SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit => (10, -512, 511),
                 SignalStorageFormat.Sf212Bit => (12, -2048, 2047),
                 SignalStorageFormat.Sf16Bit or SignalStorageFormat.Sf61Bit or SignalStorageFormat.Sf160Bit
                     => (16, short.MinValue, short.MaxValue),
@@ -96,13 +99,17 @@ namespace WfdbCsharpWrapper
             if (frameCount == int.MaxValue)
                 throw new InvalidOperationException("The record has reached the maximum supported frame count.");
 
-            var format = signals[0].Format;
-            var (_, minimum, maximum) = GetFormatInfo(format);
-            for (int index = 0; index < samples.Length; index++)
+            int offset = 0;
+            foreach (var signal in signals)
             {
-                int sample = samples[index];
-                if (sample != Sample.InvalidSampleAduValue && (sample < minimum || sample > maximum))
-                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample {index} is outside the range for format {(int)format}.");
+                var (_, minimum, maximum) = GetFormatInfo(signal.Format);
+                int end = offset + signal.SamplesPerFrame;
+                for (; offset < end; offset++)
+                {
+                    int sample = samples[offset];
+                    if (sample != Sample.InvalidSampleAduValue && (sample < minimum || sample > maximum))
+                        throw new ArgumentOutOfRangeException(nameof(samples), $"Sample {offset} is outside the range for format {(int)signal.Format}.");
+                }
             }
 
             if (frame == null)
@@ -126,13 +133,33 @@ namespace WfdbCsharpWrapper
 
         private void StartNativeOutput(IReadOnlyList<Signal> signals, int frameWidth)
         {
-            CreateNativeScratch();
+            int groupCount = (int)signals[^1].Group + 1;
+            for (int group = 0; group < groupCount; group++)
+            {
+                string destination = outputRecordPath + GroupFileSuffix(group);
+                if (File.Exists(destination))
+                    throw new IOException($"A signal output file already exists at '{destination}'.");
+            }
+
+            CreateNativeScratch(GroupFileSuffix(groupCount - 1).Length);
+            var files = new OutputFile[groupCount];
+            for (int group = 0; group < groupCount; group++)
+            {
+                string suffix = GroupFileSuffix(group);
+                string destination = outputRecordPath + suffix;
+                files[group] = new OutputFile(nativeRecordPath + suffix,
+                    Path.Combine(scratchDirectory, "record" + suffix), destination + stagedSuffix, destination);
+            }
+            outputFiles = files;
+
             var definitions = new Signal[signals.Count];
             var descriptions = new IntPtr[signals.Count];
+            var dataNames = new IntPtr[groupCount];
             frame = new int[frameWidth];
-            IntPtr dataName = Marshal.StringToHGlobalAnsi(nativeRecordPath + ".dat");
             try
             {
+                for (int group = 0; group < groupCount; group++)
+                    dataNames[group] = Marshal.StringToHGlobalAnsi(outputFiles[group].NativeName);
                 for (int channel = 0; channel < signals.Count; channel++)
                 {
                     Signal signal = signals[channel];
@@ -140,38 +167,44 @@ namespace WfdbCsharpWrapper
                         ? FormattableString.Invariant($"Channel {channel + 1}")
                         : signal.Description;
                     descriptions[channel] = Marshal.StringToHGlobalAnsi(description);
-                    definitions[channel] = signal.WithNativeOutputNames(dataName, descriptions[channel]);
+                    definitions[channel] = signal.WithNativeOutputNames(dataNames[(int)signal.Group], descriptions[channel]);
                 }
                 // osigfopen copies the descriptors and their strings into native-owned storage.
                 PInvoke.OpenManagedSignalOutput(this, definitions);
             }
             finally
             {
-                Marshal.FreeHGlobal(dataName);
+                foreach (IntPtr dataName in dataNames)
+                    Marshal.FreeHGlobal(dataName);
                 foreach (IntPtr description in descriptions)
                     Marshal.FreeHGlobal(description);
             }
         }
 
-        private void CreateNativeScratch()
+        private static string GroupFileSuffix(int group)
+        {
+            return group == 0 ? ".dat" : FormattableString.Invariant($"_{group}.dat");
+        }
+
+        private void CreateNativeScratch(int fileSuffixLength)
         {
             string name = $"wfdb_{Guid.NewGuid():N}";
-            string targetDirectory = Path.GetDirectoryName(dataPath);
+            string targetDirectory = Path.GetDirectoryName(outputRecordPath);
             string systemTemp = Path.GetTempPath();
-            if (TryCreateNativeScratch(targetDirectory, name, relative: false) ||
-                TryCreateNativeScratch(systemTemp, name, relative: false) ||
-                TryCreateNativeScratch(Environment.CurrentDirectory, name, relative: true))
+            if (TryCreateNativeScratch(targetDirectory, name, fileSuffixLength, relative: false) ||
+                TryCreateNativeScratch(systemTemp, name, fileSuffixLength, relative: false) ||
+                TryCreateNativeScratch(Environment.CurrentDirectory, name, fileSuffixLength, relative: true))
                 return;
 
             throw new IOException("WFDB needs a writable staging path for naming its native output files.");
         }
 
-        private bool TryCreateNativeScratch(string directory, string name, bool relative)
+        private bool TryCreateNativeScratch(string directory, string name, int fileSuffixLength, bool relative)
         {
             string path = Path.Combine(directory, name);
             string nativePath = Path.Combine(relative ? name : path, "record").Replace(Path.DirectorySeparatorChar, '/');
             // WFDB checks record names before opening a header and limits the signal file name plus description.
-            if (nativePath.Length + ".dat".Length + Signal.MaxDescriptionLength > 200)
+            if (nativePath.Length + fileSuffixLength + Signal.MaxDescriptionLength > 200)
                 return false;
             foreach (char character in nativePath)
             {
@@ -211,7 +244,7 @@ namespace WfdbCsharpWrapper
             if (frameCount == 0)
                 throw new InvalidOperationException("Write at least one frame before saving the record.");
 
-            bool dataPublished = false;
+            int filesPublished = 0;
             try
             {
                 EnsureNativeOutputIsOpen();
@@ -225,11 +258,15 @@ namespace WfdbCsharpWrapper
                     throw NativeWriteError("closing the output files");
 
                 StageHeader(nativeHeaderPath, samplingFrequency);
-                File.Move(Path.Combine(scratchDirectory, "record.dat"), stagedDataPath);
+                foreach (var file in outputFiles)
+                    File.Move(file.ScratchPath, file.StagedPath);
                 DeleteNativeScratch();
 
-                File.Move(stagedDataPath, dataPath);
-                dataPublished = true;
+                foreach (var file in outputFiles)
+                {
+                    File.Move(file.StagedPath, file.Destination);
+                    filesPublished++;
+                }
                 File.Move(stagedHeaderPath, headerPath);
                 disposed = true;
             }
@@ -237,8 +274,8 @@ namespace WfdbCsharpWrapper
             {
                 try
                 {
-                    if (dataPublished)
-                        File.Delete(dataPath);
+                    for (int i = 0; i < filesPublished; i++)
+                        File.Delete(outputFiles[i].Destination);
                 }
                 finally
                 {
@@ -262,12 +299,15 @@ namespace WfdbCsharpWrapper
             // Use the requested output frequency without changing the native input conversion state.
             // Counts, checksums, and signal metadata come from newheader.
             lines[0] = FormattableString.Invariant($"{recordName} {fields[1]} {samplingFrequency:R} {fields[3]}");
-            string nativeFilePrefix = nativeRecordPath + ".dat ";
+            var publishedNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var file in outputFiles)
+                publishedNames.Add(file.NativeName, Path.GetFileName(file.Destination));
             for (int channel = 1; channel < lines.Length; channel++)
             {
-                if (!lines[channel].StartsWith(nativeFilePrefix, StringComparison.Ordinal))
+                int end = lines[channel].IndexOf(' ');
+                if (end < 0 || !publishedNames.TryGetValue(lines[channel][..end], out string publishedName))
                     throw new IOException("WFDB returned an unexpected signal file name.");
-                lines[channel] = Path.GetFileName(dataPath) + " " + lines[channel][nativeFilePrefix.Length..];
+                lines[channel] = publishedName + lines[channel][end..];
             }
 
             using var header = new StreamWriter(new FileStream(stagedHeaderPath, FileMode.CreateNew, FileAccess.Write), Encoding.ASCII);
@@ -286,7 +326,8 @@ namespace WfdbCsharpWrapper
             if (scratchDirectory == null)
                 return;
             File.Delete(Path.Combine(scratchDirectory, "record.hea"));
-            File.Delete(Path.Combine(scratchDirectory, "record.dat"));
+            foreach (var file in outputFiles)
+                File.Delete(file.ScratchPath);
             Directory.Delete(scratchDirectory);
             scratchDirectory = null;
         }
@@ -318,7 +359,8 @@ namespace WfdbCsharpWrapper
                 }
                 finally
                 {
-                    File.Delete(stagedDataPath);
+                    foreach (var file in outputFiles)
+                        File.Delete(file.StagedPath);
                 }
             }
         }

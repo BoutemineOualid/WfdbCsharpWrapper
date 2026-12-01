@@ -68,7 +68,7 @@ WFDB interprets leading `Note` annotations at sample zero with subtype zero as f
 
 ## Write digital signals
 
-Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and frame rate. The writer supports formats 16, 24, 32, 61, 80, 160, and 212. All channels in the output file share one format.
+Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and frame rate. The writer supports formats 16, 24, 32, 61, 80, 160, 212, 310, and 311. Each signal group has its own file and format.
 
 ```csharp
 using WfdbCsharpWrapper;
@@ -83,11 +83,14 @@ output.Save();
 
 `Save()` finishes writing and publishes `capture.dat` followed by `capture.hea` in the requested directory. Disposing an unsaved output record discards its staged files. Use a record name of up to 50 ASCII letters, digits, or underscores. The parameterless `AddSignal()` selects format 16. Use `AddSignal(SignalStorageFormat.Sf212Bit)` for format 212, or pass a `Signal` to supply channel metadata.
 
+Channels in the example share group 0. Call `AddSignal(SignalStorageFormat.Sf80Bit, group: 1)` to start a second group in format 80. Subsequent channels can stay in group 1 or start group 2. `Save()` publishes `capture.dat`, `capture_1.dat`, and any additional group files before the header. `WriteFrame()` takes samples in channel order across the whole record.
+
 Set `Signal.SamplesPerFrame` before adding an oversampled channel. If channels 0 and 1 have two and one samples per frame, respectively, `WriteFrame([10, 11, 20])` writes the two samples for channel 0 followed by the one for channel 1. At a record frame rate of 125 Hz, those channels sample at 250 Hz and 125 Hz, respectively.
 
 | Formats | Digital value range | Stored missing value |
 | --- | --- | --- |
 | 80 | -127 through 127 | -128 |
+| 310, 311 | -511 through 511 | -512 |
 | 212 | -2047 through 2047 | -2048 |
 | 16, 61, 160 | -32767 through 32767 | -32768 |
 | 24 | -8388607 through 8388607 | -8388608 |
@@ -95,7 +98,7 @@ Set `Signal.SamplesPerFrame` before adding an oversampled channel. If channels 0
 
 Use `Sample.InvalidSampleAduValue` to write a missing sample in any format. WFDB reserves that API value (`-32768`) even for formats 24 and 32, whose on-disk missing markers differ. Values for offset-binary formats are expressed as signed ADUs.
 
-Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata and frame rate. Pass a supported format explicitly to convert the encoding. Use `source.GetFrames(count)` to read each channel’s full set of digital samples in the same order that `WriteFrame()` expects. `GetSamples(count)` reads one value per channel through WFDB’s `getvec` API.
+Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata, signal groups, and frame rate. Pass a supported format explicitly to convert the encoding of every group. Use `source.GetFrames(count)` to read each channel’s full set of digital samples in the same order that `WriteFrame()` expects. For unresampled packed reads, `GetFrames()` uses the header's frame count so tail padding stays out of a copy. `GetSamples(count)` reads one value per channel through WFDB’s `getvec` API.
 
 An input record can stay open while you write a different record. Interleave the calls on one thread or serialize them within the process. WFDB allows one active signal output session, and calling `Wfdb.Quit()` closes it along with the input session. Save or dispose the output before disposing an open input `Record`. After saving, you can close the source and open the destination to read its samples. [WFDB signal formats](https://wfdb.io/spec/signal-files.html) · [WFDB header specification](https://wfdb.io/spec/header-files.html)
 

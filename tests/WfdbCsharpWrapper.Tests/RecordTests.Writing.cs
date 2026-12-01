@@ -358,6 +358,8 @@ namespace WfdbCsharpWrapper.Test
         [TestCase(SignalStorageFormat.Sf80Bit, 8, -127, 127, "01FF00")]
         [TestCase(SignalStorageFormat.Sf160Bit, 16, -32767, 32767, "0100FFFF0000")]
         [TestCase(SignalStorageFormat.Sf212Bit, 12, -2047, 2047, "0178FF0008")]
+        [TestCase(SignalStorageFormat.Sf310Bit, 10, -511, 511, "0204FE83")]
+        [TestCase(SignalStorageFormat.Sf311Bit, 10, -511, 511, "01FE0720")]
         public void ManagedOutputMatchesNativeFramesAndKnownBytes(
             SignalStorageFormat format, int resolution, int minimum, int maximum, string expectedHex)
         {
@@ -397,6 +399,142 @@ namespace WfdbCsharpWrapper.Test
             {
                 Wfdb.Quit();
             }
+        }
+
+        [Test]
+        public void CreateAndCopySeparateGroupsWithDifferentFormats()
+        {
+            string path = CreateOutputPath();
+            string copyPath = Path.Combine(directory, "copy");
+            int[][] expected = [[291, -2, 42], [-300, 100, -100]];
+            using (var output = Record.Create(path, 125))
+            {
+                output.AddSignal(new Signal { Format = SignalStorageFormat.Sf16Bit, SamplesPerFrame = 2 });
+                output.AddSignal(SignalStorageFormat.Sf80Bit, 1);
+                Assert.Throws<ArgumentOutOfRangeException>(() => output.WriteFrame([291, -2, 128]));
+                foreach (var frame in expected)
+                    output.WriteFrame(frame);
+                output.Save();
+            }
+
+            using (var input = new Record(path))
+            {
+                input.Open();
+                using var copy = input.CreateOutput(copyPath);
+                Assert.That(copy.Signals.Select(signal => (int)signal.Group), Is.EqualTo(new[] { 0, 1 }));
+                foreach (var frame in input.GetFrames(3))
+                    copy.WriteFrame(frame);
+                copy.Save();
+            }
+
+            foreach (string destination in new[] { path, copyPath })
+            {
+                string name = Path.GetFileName(destination);
+                var header = File.ReadAllLines(destination + ".hea");
+                Assert.That(header[1], Does.StartWith(name + ".dat 16x2 "));
+                Assert.That(header[2], Does.StartWith(name + "_1.dat 80 "));
+                Assert.That(File.ReadAllBytes(destination + ".dat"), Is.EqualTo(Convert.FromHexString("2301FEFFD4FE6400")));
+                Assert.That(File.ReadAllBytes(destination + "_1.dat"), Is.EqualTo(Convert.FromHexString("AA1C")));
+
+                try
+                {
+                    var channels = new Signal[2];
+                    Assert.That(PInvoke.isigopen(destination, channels, 2), Is.EqualTo(2));
+                    Assert.That(channels.Select(signal => (int)signal.Group), Is.EqualTo(new[] { 0, 1 }));
+                    var frame = new int[3];
+                    foreach (var values in expected)
+                    {
+                        Assert.That(PInvoke.getframe(frame), Is.EqualTo(2));
+                        Assert.That(frame, Is.EqualTo(values));
+                    }
+                    Assert.That(PInvoke.getframe(frame), Is.EqualTo(-1));
+                }
+                finally
+                {
+                    Wfdb.Quit();
+                }
+            }
+        }
+
+        [Test]
+        public void RemovingTheLastChannelInAGroupRenumbersTheFollowingGroups()
+        {
+            using var output = Record.Create(CreateOutputPath(), 100);
+            Assert.Throws<ArgumentException>(() => output.AddSignal(SignalStorageFormat.Sf16Bit, 1));
+            output.AddSignal();
+            output.AddSignal(SignalStorageFormat.Sf80Bit, 1);
+            output.AddSignal(SignalStorageFormat.Sf61Bit, 2);
+            Assert.Throws<ArgumentException>(() => output.AddSignal(SignalStorageFormat.Sf16Bit, 0));
+            output.RemoveSignal(1);
+            output.AddSignal(SignalStorageFormat.Sf61Bit);
+            Assert.That(output.Signals.Select(signal => (int)signal.Group), Is.EqualTo(new[] { 0, 1, 1 }));
+            output.WriteFrame([100, 200, 300]);
+            output.Save();
+        }
+
+        [Test]
+        public void SaveRollsBackEarlierGroupsIfAnotherDestinationAlreadyExists()
+        {
+            string path = CreateOutputPath();
+            using var output = Record.Create(path, 100);
+            output.AddSignal();
+            output.AddSignal(SignalStorageFormat.Sf80Bit, 1);
+            output.WriteFrame([42, 7]);
+
+            string existing = path + "_1.dat";
+            File.WriteAllText(existing, "Existing output");
+            Assert.Throws<IOException>(() => output.Save());
+
+            Assert.That(File.ReadAllText(existing), Is.EqualTo("Existing output"));
+            Assert.That(Directory.GetFileSystemEntries(directory), Is.EqualTo(new[] { existing }));
+        }
+
+        [TestCase(SignalStorageFormat.Sf310Bit, 4, "0204FE830E00")]
+        [TestCase(SignalStorageFormat.Sf310Bit, 5, "0204FE830E00FC07")]
+        [TestCase(SignalStorageFormat.Sf311Bit, 4, "01FE07200700")]
+        [TestCase(SignalStorageFormat.Sf311Bit, 5, "01FE072007F80F00")]
+        public void PackedOutputKeepsTheDeclaredFrameCountWithPartialBlocks(
+            SignalStorageFormat format, int frameCount, string expectedHex)
+        {
+            string path = CreateOutputPath();
+            int[] expected = [-511, 511, Sample.InvalidSampleAduValue, 7, -2];
+            using (var output = Record.Create(path, 125))
+            {
+                output.AddSignal(format);
+                foreach (int value in expected.Take(frameCount))
+                    output.WriteFrame([value]);
+                output.Save();
+            }
+            Assert.That(File.ReadAllBytes(path + ".dat"), Is.EqualTo(Convert.FromHexString(expectedHex)));
+
+            try
+            {
+                var channels = new Signal[1];
+                Assert.That(PInvoke.isigopen(path, channels, 1), Is.EqualTo(1));
+                Assert.That(channels[0].NumberOfSamples, Is.EqualTo(frameCount));
+                var frame = new int[1];
+                foreach (int value in expected.Take(frameCount))
+                {
+                    Assert.That(PInvoke.getframe(frame), Is.EqualTo(1));
+                    Assert.That(frame[0], Is.EqualTo(value));
+                }
+                if (frameCount == 5)
+                {
+                    Assert.That(PInvoke.getframe(frame), Is.EqualTo(1));
+                    Assert.That(frame[0], Is.Zero);
+                }
+            }
+            finally
+            {
+                Wfdb.Quit();
+            }
+
+            using var input = new Record(path);
+            input.Open();
+            Assert.That(input.GetFrames(1).Single(), Is.EqualTo(new[] { expected[0] }));
+            Assert.That(input.GetFrames(10).Select(frame => frame[0]), Is.EqualTo(expected.Skip(1).Take(frameCount - 1)));
+            input.Seek(0);
+            Assert.That(input.GetSamples(10).Select(frame => frame[0].Adu), Is.EqualTo(expected.Take(frameCount)));
         }
 
         [Test]
