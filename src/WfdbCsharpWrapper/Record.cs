@@ -43,10 +43,48 @@ namespace WfdbCsharpWrapper
     /// </summary>
     public class Record : IEnumerable<Signal>, IComparable<Record>, IEquatable<Record>, IDisposable
     {
+        private readonly Format16SignalWriter output;
+        private Frequency samplingFrequency;
+
         public Record(string name)
         {
             this.IsNew = true;
             this.Name = name;
+        }
+
+        private Record(string name, Frequency samplingFrequency) : this(name)
+        {
+            ValidateOutputFrequency(samplingFrequency);
+            output = new Format16SignalWriter(name);
+            this.samplingFrequency = samplingFrequency;
+        }
+
+        /// <summary>Creates a record to configure and write at the specified path without an extension.</summary>
+        /// <remarks>Specify a positive sampling frequency. The output files are published by <see cref="Complete"/>.</remarks>
+        public static Record Create(string name, Frequency samplingFrequency)
+        {
+            return new Record(name, samplingFrequency);
+        }
+
+        /// <summary>Creates a destination with the channel metadata and sampling frequency of this open input record.</summary>
+        /// <param name="name">A different destination path without an extension.</param>
+        /// <param name="format">A format override. Omitting it preserves the input formats.</param>
+        /// <remarks>Write or transform the source frames explicitly. Output currently supports format 16 with one sample per channel per frame.</remarks>
+        public Record CreateOutput(string name, SignalStorageFormat? format = null)
+        {
+            EnsureInput();
+            if (IsNew)
+                throw new InvalidOperationException("Open the source record before creating a copy.");
+
+            var destination = Create(name, SamplingFrequency);
+            foreach (var signal in signals)
+            {
+                var definition = signal;
+                if (format.HasValue)
+                    definition.Format = format.Value;
+                destination.AddSignal(definition);
+            }
+            return destination;
         }
 
         #region Properties
@@ -83,7 +121,7 @@ namespace WfdbCsharpWrapper
         {
             get
             {
-                return signals;
+                return output == null ? signals : signals.AsReadOnly();
             }
         }
 
@@ -105,7 +143,19 @@ namespace WfdbCsharpWrapper
         /// <summary>
         /// Gets or sets the sampling frequency for this record.
         /// </summary>
-        public Frequency SamplingFrequency { get; set; }
+        public Frequency SamplingFrequency
+        {
+            get { return samplingFrequency; }
+            set
+            {
+                if (output != null)
+                {
+                    output.EnsureConfigurable();
+                    ValidateOutputFrequency(value);
+                }
+                samplingFrequency = value;
+            }
+        }
         #endregion
 
         #region Indexer
@@ -126,6 +176,63 @@ namespace WfdbCsharpWrapper
         #endregion
 
         #region Methods
+        /// <summary>Adds an uncalibrated format 16 channel to a new output record.</summary>
+        public void AddSignal()
+        {
+            AddSignal(new Signal { Format = SignalStorageFormat.Sf16Bit });
+        }
+
+        /// <summary>Adds a channel to the output layout using the supplied signal metadata.</summary>
+        /// <remarks>Configure channels before the first frame. Output currently supports format 16 and one sample per channel per frame.</remarks>
+        public void AddSignal(Signal signal)
+        {
+            GetOutput().EnsureConfigurable();
+            if (signal.Format != SignalStorageFormat.Sf16Bit)
+                throw new NotSupportedException($"Writing signal format {(int)signal.Format} is unsupported. Choose format 16.");
+            if (signal.SamplesPerFrame is < 0 or > 1)
+                throw new NotSupportedException("Output requires one sample per channel per frame.");
+            Format16SignalWriter.ValidateMetadata(signal);
+            signals.Add(signal.AsOutputDefinition());
+        }
+
+        /// <summary>Removes the channel at the given index before writing the first frame.</summary>
+        public void RemoveSignal(int index)
+        {
+            GetOutput().EnsureConfigurable();
+            signals.RemoveAt(index);
+        }
+
+        /// <summary>Writes one signed 16-bit digital sample per channel in channel order.</summary>
+        /// <remarks>Use one producer per output record. The first frame freezes the layout and sampling frequency. The value -32768 represents a missing sample.</remarks>
+        public void WriteFrame(ReadOnlySpan<int> samples)
+        {
+            GetOutput().WriteFrame(samples, signals.Count);
+        }
+
+        /// <summary>Finishes writing and publishes the output data and header files.</summary>
+        public void Complete()
+        {
+            GetOutput().Complete(signals, samplingFrequency.Value);
+            IsNew = false;
+        }
+
+        private Format16SignalWriter GetOutput()
+        {
+            return output ?? throw new InvalidOperationException("Use Record.Create to open an output record.");
+        }
+
+        private void EnsureInput()
+        {
+            if (output != null)
+                throw new InvalidOperationException("To read an output record, complete it and open a separate input record.");
+        }
+
+        private static void ValidateOutputFrequency(Frequency frequency)
+        {
+            if (!double.IsFinite(frequency.Value) || frequency.Value <= 0)
+                throw new ArgumentOutOfRangeException(nameof(frequency), "Specify a finite, positive sampling frequency.");
+        }
+
         /// <summary>
         /// Returns the specified number of available samples from the available signals at the same time.
         /// </summary>
@@ -133,6 +240,7 @@ namespace WfdbCsharpWrapper
         /// <returns>A list of sample vectors where each entry holds the a vector containing the samples available at the current pointer in each signal.</returns>
         public List<Sample[]> GetSamples(int numberOfSamples)
         {
+            EnsureInput();
             return new List<Sample[]>(Sample.GetSamples(numberOfSamples, this.signals.Count));
         }
 
@@ -142,6 +250,7 @@ namespace WfdbCsharpWrapper
         /// <param name="t">The new pointer position.</param>
         public void Seek(Time t)
         {
+            EnsureInput();
             var ret = PInvoke.isigsettime(t);
             if (ret == -1)
             {
@@ -172,6 +281,7 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public void Open()
         {
+            EnsureInput();
             lock (syncLock)
             {
                 try
@@ -232,6 +342,13 @@ namespace WfdbCsharpWrapper
 
         public void Dispose()
         {
+            if (output != null)
+            {
+                output.Dispose();
+                this.signals.Clear();
+                return;
+            }
+
             foreach (var signal in Signals)
             {
                 signal.Dispose();
@@ -288,7 +405,7 @@ namespace WfdbCsharpWrapper
         /// <summary>
         /// Gets the maximum allowed length of record name.
         /// </summary>
-        public const int MaxRecordNameLength = 20;
+        public const int MaxRecordNameLength = 50;
 
         #endregion
     }

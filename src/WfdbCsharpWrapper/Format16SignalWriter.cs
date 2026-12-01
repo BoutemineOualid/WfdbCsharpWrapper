@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
@@ -8,65 +9,68 @@ namespace WfdbCsharpWrapper
     /// <summary>
     /// Creates a single-segment, format 16 WFDB record with one digital sample per channel per frame.
     /// </summary>
-    /// <remarks>Call <see cref="Complete"/> to publish the record. Disposing an incomplete writer discards its output.</remarks>
-    public sealed class SignalWriter : IDisposable
+    internal sealed class Format16SignalWriter : IDisposable
     {
-        private const int MaxRecordNameLength = 50;
-
         private readonly string recordName;
         private readonly string dataPath;
         private readonly string headerPath;
         private readonly string stagedDataPath;
         private readonly string stagedHeaderPath;
-        private readonly double samplingFrequency;
-        private readonly FileStream data;
-        private readonly byte[] frameBytes;
-        private readonly short[] initialValues;
-        private readonly short[] checksums;
+        private FileStream data;
+        private byte[] frameBytes;
+        private short[] initialValues;
+        private short[] checksums;
         private int frameCount;
         private bool disposed;
 
-        /// <summary>Starts a new record in an existing directory without overwriting files.</summary>
-        /// <param name="recordPath">A path including the record name, without an extension.</param>
-        /// <param name="samplingFrequency">The shared sampling frequency in Hz.</param>
-        /// <param name="channelCount">The number of channels in each frame.</param>
-        public SignalWriter(string recordPath, Frequency samplingFrequency, int channelCount)
+        internal Format16SignalWriter(string recordPath)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(recordPath);
-            if (!double.IsFinite(samplingFrequency.Value) || samplingFrequency.Value <= 0)
-                throw new ArgumentOutOfRangeException(nameof(samplingFrequency), "Specify a finite, positive sampling frequency.");
-            if (channelCount < 1 || channelCount > Array.MaxLength / sizeof(short))
-                throw new ArgumentOutOfRangeException(nameof(channelCount));
-
             string fullPath = Path.GetFullPath(recordPath);
             recordName = Path.GetFileName(fullPath);
-            if (recordName.Length == 0 || recordName.Length > MaxRecordNameLength)
-                throw new ArgumentException("Specify a record name of 1 to 50 characters.", nameof(recordPath));
+            if (recordName.Length == 0 || recordName.Length > Record.MaxRecordNameLength)
+                throw new ArgumentException($"Specify a record name of 1 to {Record.MaxRecordNameLength} characters.", nameof(recordPath));
             foreach (char character in recordName)
                 if (!char.IsAsciiLetterOrDigit(character) && character != '_')
                     throw new ArgumentException("Use only ASCII letters, digits, and underscores in the record name.", nameof(recordPath));
 
             dataPath = fullPath + ".dat";
             headerPath = fullPath + ".hea";
+            if (!Directory.Exists(Path.GetDirectoryName(fullPath)))
+                throw new DirectoryNotFoundException("The output directory must already exist.");
             if (File.Exists(dataPath) || File.Exists(headerPath))
                 throw new IOException("A signal or header file already exists for this record.");
 
             string suffix = $".{Guid.NewGuid():N}.tmp";
             stagedDataPath = dataPath + suffix;
             stagedHeaderPath = headerPath + suffix;
-            this.samplingFrequency = samplingFrequency.Value;
-            frameBytes = new byte[channelCount * sizeof(short)];
-            initialValues = new short[channelCount];
-            checksums = new short[channelCount];
-            data = new FileStream(stagedDataPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         }
 
-        /// <summary>Writes one signed 16-bit digital sample per channel in channel order.</summary>
-        /// <remarks>The value -32768 represents a missing sample in WFDB format 16.</remarks>
-        public void WriteFrame(ReadOnlySpan<int> samples)
+        internal void EnsureConfigurable()
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (samples.Length != initialValues.Length)
+            if (frameCount > 0)
+                throw new InvalidOperationException("The first frame freezes the record layout and sampling frequency.");
+        }
+
+        internal static void ValidateMetadata(Signal signal)
+        {
+            if (!double.IsFinite(signal.Gain.Value) || signal.Gain.Value < 0)
+                throw new ArgumentException("Signal gain must be finite and nonnegative.", nameof(signal));
+            foreach (char character in signal.Units ?? string.Empty)
+                if (character is < '!' or > '~' or '/')
+                    throw new ArgumentException("Signal units must be a single printable ASCII token without slashes.", nameof(signal));
+            foreach (char character in signal.Description ?? string.Empty)
+                if (character is < ' ' or > '~')
+                    throw new ArgumentException("Signal descriptions must contain printable ASCII characters.", nameof(signal));
+        }
+
+        internal void WriteFrame(ReadOnlySpan<int> samples, int channelCount)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (channelCount == 0)
+                throw new InvalidOperationException("Add at least one signal before writing a frame.");
+            if (samples.Length != channelCount)
                 throw new ArgumentException("Supply exactly one sample per channel.", nameof(samples));
             if (frameCount == int.MaxValue)
                 throw new InvalidOperationException("The record has reached the maximum supported frame count.");
@@ -76,11 +80,19 @@ namespace WfdbCsharpWrapper
                 int sample = samples[channel];
                 if (sample is < short.MinValue or > short.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(samples), $"Sample for channel {channel} is outside the signed 16-bit range.");
-                BinaryPrimitives.WriteInt16LittleEndian(frameBytes.AsSpan(channel * sizeof(short)), (short)sample);
             }
 
             try
             {
+                if (data == null)
+                {
+                    frameBytes = new byte[checked(channelCount * sizeof(short))];
+                    initialValues = new short[channelCount];
+                    checksums = new short[channelCount];
+                    data = new FileStream(stagedDataPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                }
+                for (int channel = 0; channel < samples.Length; channel++)
+                    BinaryPrimitives.WriteInt16LittleEndian(frameBytes.AsSpan(channel * sizeof(short)), (short)samples[channel]);
                 data.Write(frameBytes);
             }
             catch (IOException)
@@ -98,8 +110,7 @@ namespace WfdbCsharpWrapper
             frameCount++;
         }
 
-        /// <summary>Finishes the data file and publishes it with its WFDB header.</summary>
-        public void Complete()
+        internal void Complete(IReadOnlyList<Signal> signals, double samplingFrequency)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (frameCount == 0)
@@ -114,8 +125,19 @@ namespace WfdbCsharpWrapper
                     header.NewLine = "\r\n";
                     header.WriteLine(FormattableString.Invariant($"{recordName} {initialValues.Length} {samplingFrequency:R} {frameCount}"));
                     for (int channel = 0; channel < initialValues.Length; channel++)
+                    {
+                        var signal = signals[channel];
+                        string gain = FormattableString.Invariant($"{signal.Gain.Value:R}");
+                        if (signal.Baseline != signal.AdcZero)
+                            gain += FormattableString.Invariant($"({signal.Baseline})");
+                        if (!string.IsNullOrEmpty(signal.Units))
+                            gain += "/" + signal.Units;
+                        string description = string.IsNullOrWhiteSpace(signal.Description)
+                            ? FormattableString.Invariant($"Channel {channel + 1}")
+                            : signal.Description;
                         header.WriteLine(FormattableString.Invariant(
-                            $"{recordName}.dat 16 0 16 0 {initialValues[channel]} {checksums[channel]} 0 Channel {channel + 1}"));
+                            $"{recordName}.dat 16 {gain} {signal.AdcResolution} {signal.AdcZero} {initialValues[channel]} {checksums[channel]} 0 {description}"));
+                    }
                 }
 
                 File.Move(stagedDataPath, dataPath);
@@ -144,6 +166,8 @@ namespace WfdbCsharpWrapper
             if (disposed)
                 return;
             disposed = true;
+            if (data == null)
+                return;
             try
             {
                 data.Dispose();

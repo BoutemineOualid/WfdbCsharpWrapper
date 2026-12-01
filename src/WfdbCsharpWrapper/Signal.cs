@@ -297,7 +297,7 @@ namespace WfdbCsharpWrapper
         /// </remarks>
         public int Number
         {
-            get { return PInvoke.findsig(this.Description); }
+            get { return fileName == IntPtr.Zero ? -1 : PInvoke.findsig(this.Description); }
         }
 
         /// <summary>
@@ -322,7 +322,7 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public Time CurrentTime
         {
-            get { return GetCurrentTime(this); }
+            get { return fileName == IntPtr.Zero ? Time.Zero : GetCurrentTime(this); }
         }
 
         #endregion
@@ -336,7 +336,11 @@ namespace WfdbCsharpWrapper
 
         public bool IsEof
         {
-            get { return this.CurrentTime == this.Duration; }
+            get
+            {
+                EnsureReadable();
+                return this.CurrentTime == this.Duration;
+            }
         }
 
         public Time Duration
@@ -363,11 +367,18 @@ namespace WfdbCsharpWrapper
         /// <param name="t">The new pointer position.</param>
         public void Seek(Time t)
         {
+            EnsureReadable();
             var ret = PInvoke.tnextvec((int)this.Number, t);
             if (ret == -1)
                 throw new InvalidOperationException("EOF reached or improper seek.");
 
             RegisterSignalTime(this, t);
+        }
+
+        private void EnsureReadable()
+        {
+            if (fileName == IntPtr.Zero)
+                throw new InvalidOperationException("Open a completed record before reading its signals.");
         }
 
         /// <summary>
@@ -390,6 +401,7 @@ namespace WfdbCsharpWrapper
         /// <returns>A list containing the available samples starting for the specified position.</returns>
         public IEnumerable<Sample> ReadNext(Time from, int count)
         {
+            EnsureReadable();
             List<Sample> samples;
             
             try
@@ -693,6 +705,22 @@ namespace WfdbCsharpWrapper
         }
 
         #endregion
+
+        internal Signal AsOutputDefinition()
+        {
+            var definition = this;
+            // Output channels describe the layout without pointing to a native input stream.
+            definition.fileName = IntPtr.Zero;
+            definition.Group = 0;
+            definition.SamplesPerFrame = 1;
+            definition.BlockSize = 0;
+            definition.InitValue = 0;
+            definition.NumberOfSamples = 0;
+            definition.CheckSum = 0;
+            if (definition.AdcResolution == 0)
+                definition.AdcResolution = 16;
+            return definition;
+        }
 
         #region Operators overloads
         public static bool operator ==(Signal value1, Signal value2)

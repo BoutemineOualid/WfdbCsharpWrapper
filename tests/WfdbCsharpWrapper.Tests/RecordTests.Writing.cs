@@ -1,0 +1,201 @@
+using System;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+
+namespace WfdbCsharpWrapper.Test
+{
+    partial class RecordTests
+    {
+        private string directory;
+
+        private string CreateOutputPath()
+        {
+            directory = $"wfdb-signal-{Guid.NewGuid():N}";
+            Directory.CreateDirectory(directory);
+            return Path.Combine(directory, "trial");
+        }
+
+        [TearDown]
+        public void DeleteOutputDirectory()
+        {
+            if (directory == null)
+                return;
+            Directory.Delete(directory, recursive: true);
+            directory = null;
+        }
+
+        [Test]
+        public void CompleteWritesExpectedFilesThatTheNativeReaderCanOpen()
+        {
+            string recordPath = CreateOutputPath();
+            using var writer = Record.Create(recordPath, 125.5);
+            writer.AddSignal();
+            writer.AddSignal();
+            writer.WriteFrame([32767, -300]);
+            writer.WriteFrame([291, -32768]);
+            Assert.That(File.Exists(recordPath + ".dat"), Is.False);
+            Assert.That(File.Exists(recordPath + ".hea"), Is.False);
+            writer.Complete();
+
+            Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(new byte[]
+            {
+                0xff, 0x7f, 0xd4, 0xfe, 0x23, 0x01, 0x00, 0x80
+            }));
+            Assert.That(File.ReadAllLines(recordPath + ".hea"), Is.EqualTo(new[]
+            {
+                "trial 2 125.5 2",
+                "trial.dat 16 0 16 0 32767 -32478 0 Channel 1",
+                "trial.dat 16 0 16 0 -300 32468 0 Channel 2"
+            }));
+
+            using var input = new Record(recordPath);
+            input.Open();
+            Assert.That(input.SamplingFrequency.Value, Is.EqualTo(125.5));
+            Assert.That(input[0].NumberOfSamples, Is.EqualTo(2));
+            Assert.That(input[1].Format, Is.EqualTo(SignalStorageFormat.Sf16Bit));
+            var frames = input.GetSamples(3).Select(frame => frame.Select(sample => sample.Adu).ToArray()).ToArray();
+            Assert.That(frames, Is.EqualTo(new[] { new[] { 32767, -300 }, new[] { 291, -32768 } }));
+        }
+
+        [Test]
+        public void InvalidFramesLeaveTheWriterUsable()
+        {
+            string recordPath = CreateOutputPath();
+            using var writer = Record.Create(recordPath, 100);
+            Assert.Throws<InvalidOperationException>(() => writer.WriteFrame([]));
+            writer.AddSignal();
+            writer.AddSignal();
+            Assert.Throws<InvalidOperationException>(() => writer.Complete());
+            Assert.Throws<ArgumentException>(() => writer.WriteFrame([1]));
+            Assert.Throws<ArgumentOutOfRangeException>(() => writer.WriteFrame([1, 32768]));
+            Assert.Throws<ArgumentOutOfRangeException>(() => writer.WriteFrame([-32769, 1]));
+            writer.WriteFrame([1, 2]);
+            writer.Complete();
+
+            Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(new byte[] { 1, 0, 2, 0 }));
+            Assert.Throws<ObjectDisposedException>(() => writer.WriteFrame([3, 4]));
+        }
+
+        [Test]
+        public void DisposalDiscardsAnIncompleteRecord()
+        {
+            using (var writer = Record.Create(CreateOutputPath(), 100))
+            {
+                writer.AddSignal();
+                writer.WriteFrame([42]);
+            }
+
+            Assert.That(Directory.GetFileSystemEntries(directory), Is.Empty);
+        }
+
+        [Test]
+        public void CompletionPreservesAnExistingHeaderAndCleansUpItsOwnData()
+        {
+            string recordPath = CreateOutputPath();
+            using var writer = Record.Create(recordPath, 100);
+            writer.AddSignal();
+            writer.WriteFrame([42]);
+            string header = recordPath + ".hea";
+            File.WriteAllText(header, "Existing header");
+
+            Assert.Throws<IOException>(() => writer.Complete());
+            Assert.That(File.ReadAllText(header), Is.EqualTo("Existing header"));
+            Assert.That(Directory.GetFiles(directory).Select(Path.GetFileName), Is.EqualTo(new[] { "trial.hea" }));
+            Assert.Throws<IOException>(() => Record.Create(recordPath, 100));
+        }
+
+        [Test]
+        public void SignalWritingPreservesTheCurrentNativeReadSession()
+        {
+            string recordPath = CreateOutputPath();
+            using var input = new Record("data/100s");
+            input.Open();
+            var signal = input[0];
+            int firstSample = signal.InitValue.Adu;
+
+            using (var writer = input.CreateOutput(recordPath, SignalStorageFormat.Sf16Bit))
+            {
+                Assert.That(writer[0].Description, Is.EqualTo(signal.Description));
+                Assert.That(writer[0].Format, Is.EqualTo(SignalStorageFormat.Sf16Bit));
+                Assert.That(writer[0].Gain.Value, Is.EqualTo(signal.Gain.Value));
+                Assert.Throws<InvalidOperationException>(() => writer[0].ReadNext());
+                Assert.Throws<InvalidOperationException>(() => writer.GetSamples(1));
+                writer.WriteFrame([291, -300]);
+                writer.Complete();
+            }
+
+            Assert.That(signal.ReadNext().Adu, Is.EqualTo(firstSample));
+            Assert.That(input.SamplingFrequency.Value, Is.EqualTo(360));
+            var header = File.ReadAllLines(recordPath + ".hea");
+            Assert.That(header[0], Is.EqualTo("trial 2 360 1"));
+            Assert.That(header[1], Is.EqualTo("trial.dat 16 200 11 1024 291 291 0 MLII"));
+        }
+
+        [Test]
+        public void InvalidRecordSettingsLeaveNoFiles()
+        {
+            string recordPath = CreateOutputPath();
+            Assert.Throws<ArgumentOutOfRangeException>(() => Record.Create(recordPath, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Record.Create(recordPath, double.NaN));
+            Assert.Throws<ArgumentException>(() => Record.Create(recordPath + ".hea", 100));
+            Assert.That(Directory.GetFileSystemEntries(directory), Is.Empty);
+        }
+
+        [Test]
+        public void FirstFrameFreezesTheOutputLayout()
+        {
+            using var output = Record.Create(CreateOutputPath(), 100);
+            output.AddSignal();
+            output.AddSignal(new Signal
+            {
+                Format = SignalStorageFormat.Sf16Bit,
+                AdcResolution = 12
+            });
+            Assert.That(output.Signals.Count(), Is.EqualTo(2));
+            output.RemoveSignal(0);
+            Assert.That(output.Signals.Single().AdcResolution, Is.EqualTo(12));
+            output.SamplingFrequency = 200;
+
+            output.WriteFrame([42]);
+            Assert.Throws<InvalidOperationException>(() => output.AddSignal());
+            Assert.Throws<InvalidOperationException>(() => output.RemoveSignal(0));
+            Assert.Throws<InvalidOperationException>(() => output.SamplingFrequency = 250);
+            output.Complete();
+        }
+
+        [Test]
+        public void CopyUsesSourceFormatsUnlessExplicitlyOverridden()
+        {
+            string recordPath = CreateOutputPath();
+            using (var source = new Record("data/100s"))
+            {
+                source.Open();
+                var error = Assert.Throws<NotSupportedException>(() => source.CreateOutput(recordPath));
+                Assert.That(error.Message, Does.Contain("212"));
+                Assert.That(Directory.GetFileSystemEntries(directory), Is.Empty);
+
+                using var copy = source.CreateOutput(recordPath, SignalStorageFormat.Sf16Bit);
+                copy.WriteFrame([995, 1011]);
+                copy.Complete();
+            }
+
+            string copyPath = Path.Combine(directory, "copy");
+            Record format16Copy;
+            using (var format16Source = new Record(recordPath))
+            {
+                format16Source.Open();
+                format16Copy = format16Source.CreateOutput(copyPath);
+            }
+
+            using (format16Copy)
+            {
+                Assert.That(format16Copy.Signals.Select(signal => signal.Format),
+                    Is.EqualTo(new[] { SignalStorageFormat.Sf16Bit, SignalStorageFormat.Sf16Bit }));
+                format16Copy.WriteFrame([995, 1011]);
+                format16Copy.Complete();
+            }
+            Assert.That(File.ReadAllLines(copyPath + ".hea")[1], Is.EqualTo("copy.dat 16 200 11 1024 995 995 0 MLII"));
+        }
+    }
+}
