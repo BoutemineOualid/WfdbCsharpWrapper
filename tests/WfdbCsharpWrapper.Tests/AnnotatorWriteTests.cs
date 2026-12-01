@@ -49,6 +49,16 @@ namespace WfdbCsharpWrapper.Test
             writer.Close();
 
             Assert.That(ReadAnnotations("notes"), Is.EqualTo(expected.Select(Fields)));
+
+            var nativeReader = new Annotator { Name = "notes", Stat = Stat.Read };
+            Assert.That(PInvoke.annopen(record, ref nativeReader, 1), Is.Zero);
+            var actual = new Annotation();
+            foreach (var annotation in expected)
+            {
+                Assert.That(PInvoke.getann(0, ref actual), Is.Zero);
+                Assert.That(Fields(actual), Is.EqualTo(Fields(annotation)));
+            }
+            Assert.That(PInvoke.getann(0, ref actual), Is.EqualTo(-1));
         }
 
         [Test]

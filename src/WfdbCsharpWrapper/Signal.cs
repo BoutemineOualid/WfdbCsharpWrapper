@@ -703,19 +703,19 @@ namespace WfdbCsharpWrapper
 
         #endregion
 
-        internal Signal AsOutputDefinition()
+        internal Signal AsOutputDefinition(int defaultAdcResolution)
         {
             var definition = this;
             // Output channels describe the layout without pointing to a native input stream.
             definition.fileName = IntPtr.Zero;
             definition.Group = 0;
-            definition.SamplesPerFrame = 1;
+            definition.SamplesPerFrame = Math.Max(1, definition.SamplesPerFrame);
             definition.BlockSize = 0;
             definition.InitValue = 0;
             definition.NumberOfSamples = 0;
             definition.CheckSum = 0;
             if (definition.AdcResolution == 0)
-                definition.AdcResolution = definition.Format == SignalStorageFormat.Sf212Bit ? 12 : 16;
+                definition.AdcResolution = defaultAdcResolution;
             return definition;
         }
 

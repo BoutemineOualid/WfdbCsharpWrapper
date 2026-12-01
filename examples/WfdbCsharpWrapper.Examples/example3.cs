@@ -37,11 +37,25 @@ namespace WfdbCsharpWrapper.Examples
 {
     public class example3
     {
-        static void Main(string[] args)
+        static int Main(string[] args)
         {
+            if (args.Length > 0)
+            {
+                switch (args[0])
+                {
+                    case "example8": return Example8.Run(args[1..]);
+                    case "exputvec": return ExPutVec.Run(args[1..]);
+                    case "exputann": return ExPutAnn.Run(args[1..]);
+                    default:
+                        Console.Error.WriteLine("Use example8, exputvec, or exputann to run a writing example.");
+                        return 1;
+                }
+            }
+
             UsingPInvoke();
             UsingWrapperClasses();
             Console.ReadLine();
+            return 0;
         }
 
         private static void UsingWrapperClasses()

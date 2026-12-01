@@ -68,7 +68,7 @@ WFDB interprets leading `Note` annotations at sample zero with subtype zero as f
 
 ## Write digital signals
 
-Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and sampling rate. The writer supports formats 16 and 212 with one digital sample per channel per frame. All channels in the output file share one format.
+Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and frame rate. The writer supports formats 16, 24, 32, 61, 80, 160, and 212. All channels in the output file share one format.
 
 ```csharp
 using WfdbCsharpWrapper;
@@ -83,8 +83,30 @@ output.Save();
 
 `Save()` finishes writing and publishes `capture.dat` followed by `capture.hea` in the requested directory. Disposing an unsaved output record discards its staged files. Use a record name of up to 50 ASCII letters, digits, or underscores. The parameterless `AddSignal()` selects format 16. Use `AddSignal(SignalStorageFormat.Sf212Bit)` for format 212, or pass a `Signal` to supply channel metadata.
 
-Format 16 accepts values from -32767 through 32767 and format 212 accepts values from -2047 through 2047. Use `Sample.InvalidSampleAduValue` to write a missing sample in either format. Format 212 stores missing samples as -2048.
+Set `Signal.SamplesPerFrame` before adding an oversampled channel. If channels 0 and 1 have two and one samples per frame, respectively, `WriteFrame([10, 11, 20])` writes the two samples for channel 0 followed by the one for channel 1. At a record frame rate of 125 Hz, those channels sample at 250 Hz and 125 Hz, respectively.
 
-Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata, sampling frequency, and formats. Pass a supported format explicitly to convert the encoding. Read frames from the source and pass the digital samples to the destination in channel order.
+| Formats | Digital value range | Stored missing value |
+| --- | --- | --- |
+| 80 | -127 through 127 | -128 |
+| 212 | -2047 through 2047 | -2048 |
+| 16, 61, 160 | -32767 through 32767 | -32768 |
+| 24 | -8388607 through 8388607 | -8388608 |
+| 32 | -2147483647 through 2147483647 | -2147483648 |
+
+Use `Sample.InvalidSampleAduValue` to write a missing sample in any format. WFDB reserves that API value (`-32768`) even for formats 24 and 32, whose on-disk missing markers differ. Values for offset-binary formats are expressed as signed ADUs.
+
+Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata and frame rate. Pass a supported format explicitly to convert the encoding. Use `source.GetFrames(count)` to read each channel’s full set of digital samples in the same order that `WriteFrame()` expects. `GetSamples(count)` reads one value per channel through WFDB’s `getvec` API.
 
 An input record can stay open while you write a different record. Interleave the calls on one thread or serialize them within the process. WFDB allows one active signal output session, and calling `Wfdb.Quit()` closes it along with the input session. Save or dispose the output before disposing an open input `Record`. After saving, you can close the source and open the destination to read its samples. [WFDB signal formats](https://wfdb.io/spec/signal-files.html) · [WFDB header specification](https://wfdb.io/spec/header-files.html)
+
+## Run the writing examples
+
+Run from the repository root with the native library available to the example application. Pass record paths without extensions. The following commands create `capture`, copy up to ten frames to `capture_copy`, and write `capture_copy.notes`. Choose a new annotator name to preserve an existing annotation file.
+
+```sh
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example8 capture
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- exputvec capture capture_copy
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- exputann capture_copy notes
+```
+
+The record creation and copy examples follow the upstream programmer’s guide. [Example 8](https://physionet.org/physiotools/wpg/wpg_57.htm) · [Signal copy example](https://physionet.org/physiotools/wpg/wpg_20.htm#putvec)
