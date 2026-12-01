@@ -294,6 +294,14 @@ namespace WfdbCsharpWrapper.Test
             {
                 Wfdb.Quit();
             }
+
+            using var managed = new Record(recordPath);
+            managed.Open();
+            Assert.AreEqual(100, managed.SamplingFrequency.Value);
+            var frames = managed.GetFrames(3);
+            Assert.AreEqual(2, frames.Count);
+            Assert.AreEqual(new[] { Sample.InvalidSampleAduValue, 40 }, frames[0]);
+            Assert.AreEqual(new[] { Sample.InvalidSampleAduValue, 8 }, frames[1]);
         }
 
         [Test]

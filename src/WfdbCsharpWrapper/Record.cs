@@ -34,6 +34,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace WfdbCsharpWrapper
@@ -69,7 +70,7 @@ namespace WfdbCsharpWrapper
         /// <summary>Creates a destination with the channel metadata and sampling frequency of this open input record.</summary>
         /// <param name="name">A different destination path without an extension.</param>
         /// <param name="format">A format override. Omitting it preserves the input formats.</param>
-        /// <remarks>Write or transform the source frames explicitly. Output supports formats 16 and 212 with one sample per channel per frame.</remarks>
+        /// <remarks>Use <see cref="GetFrames"/> to copy the native frame layout, including oversampled channels.</remarks>
         public Record CreateOutput(string name, SignalStorageFormat? format = null)
         {
             EnsureInput();
@@ -141,7 +142,7 @@ namespace WfdbCsharpWrapper
         public bool IsNew { get; private set; }
 
         /// <summary>
-        /// Gets or sets the sampling frequency for this record.
+        /// Gets or sets the record frame rate in Hz.
         /// </summary>
         public Frequency SamplingFrequency
         {
@@ -193,14 +194,13 @@ namespace WfdbCsharpWrapper
         public void AddSignal(Signal signal)
         {
             GetOutput().EnsureConfigurable();
-            if (signal.Format is not (SignalStorageFormat.Sf16Bit or SignalStorageFormat.Sf212Bit))
-                throw new NotSupportedException($"Writing signal format {(int)signal.Format} is unsupported. Choose format 16 or 212.");
+            var format = SignalFileWriter.GetFormatInfo(signal.Format);
             if (signals.Count > 0 && signals[0].Format != signal.Format)
                 throw new NotSupportedException("All channels in the same output file must use the same format.");
-            if (signal.SamplesPerFrame is < 0 or > 1)
-                throw new NotSupportedException("Output requires one sample per channel per frame.");
+            if (signal.SamplesPerFrame < 0)
+                throw new ArgumentOutOfRangeException(nameof(signal), "Samples per frame cannot be negative.");
             SignalFileWriter.ValidateMetadata(signal);
-            signals.Add(signal.AsOutputDefinition());
+            signals.Add(signal.AsOutputDefinition(format.Resolution));
         }
 
         /// <summary>Removes the channel at the given index before writing the first frame.</summary>
@@ -210,9 +210,9 @@ namespace WfdbCsharpWrapper
             signals.RemoveAt(index);
         }
 
-        /// <summary>Writes one digital sample per channel in channel order.</summary>
+        /// <summary>Writes a frame with each channel's samples together, in channel order.</summary>
         /// <remarks>Use one producer per output record. The first frame freezes the layout and sampling frequency.
-        /// Use <see cref="Sample.InvalidSampleAduValue"/> for a missing sample in either format.</remarks>
+        /// Use <see cref="Sample.InvalidSampleAduValue"/> for a missing sample.</remarks>
         public void WriteFrame(ReadOnlySpan<int> samples)
         {
             GetOutput().WriteFrame(samples, signals);
@@ -251,6 +251,42 @@ namespace WfdbCsharpWrapper
         {
             EnsureInput();
             return new List<Sample[]>(Sample.GetSamples(numberOfSamples, this.signals.Count));
+        }
+
+        /// <summary>Reads up to the requested number of native frames from the current input position.</summary>
+        /// <remarks>Each frame contains each channel's full set of samples in channel order.</remarks>
+        public List<int[]> GetFrames(int numberOfFrames)
+        {
+            EnsureInput();
+            if (IsNew)
+                throw new InvalidOperationException("Open the input record before reading frames.");
+            ArgumentOutOfRangeException.ThrowIfNegative(numberOfFrames);
+
+            int width = GetFrameWidth(signals);
+            var frames = new List<int[]>();
+            while (frames.Count < numberOfFrames)
+            {
+                var frame = new int[width];
+                int status = PInvoke.getframe(frame);
+                if (status == -1)
+                    break;
+                if (status <= 0)
+                    throw new IOException(Wfdb.LastErrorMessage);
+                frames.Add(frame);
+            }
+            return frames;
+        }
+
+        internal static int GetFrameWidth(IReadOnlyList<Signal> signals)
+        {
+            int width = 0;
+            foreach (var signal in signals)
+            {
+                if (signal.SamplesPerFrame <= 0)
+                    throw new InvalidOperationException("The record contains a channel without a valid frame width.");
+                width = checked(width + signal.SamplesPerFrame);
+            }
+            return width;
         }
 
         /// <summary>
@@ -311,7 +347,8 @@ namespace WfdbCsharpWrapper
                     
                     this.Info = this.Info.TrimEnd('\n');
 
-                    this.SamplingFrequency = Frequency.GetFrequency(this.Name);
+                    // The input is already open. Rereading a multi-segment header here attempts to nest it.
+                    this.SamplingFrequency = PInvoke.sampfreq(null) / PInvoke.getspf();
                     this.IsNew = false;
                 }
                 catch (Exception)

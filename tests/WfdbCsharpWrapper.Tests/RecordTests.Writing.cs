@@ -350,5 +350,110 @@ namespace WfdbCsharpWrapper.Test
             output.WriteFrame([42]);
             output.Save();
         }
+
+        [TestCase(SignalStorageFormat.Sf16Bit, 16, -32767, 32767, "0180FF7F0080")]
+        [TestCase(SignalStorageFormat.Sf24Bit, 24, -8388607, 8388607, "010080FFFF7F000080")]
+        [TestCase(SignalStorageFormat.Sf32Bit, 32, int.MinValue + 1, int.MaxValue, "01000080FFFFFF7F00000080")]
+        [TestCase(SignalStorageFormat.Sf61Bit, 16, -32767, 32767, "80017FFF8000")]
+        [TestCase(SignalStorageFormat.Sf80Bit, 8, -127, 127, "01FF00")]
+        [TestCase(SignalStorageFormat.Sf160Bit, 16, -32767, 32767, "0100FFFF0000")]
+        [TestCase(SignalStorageFormat.Sf212Bit, 12, -2047, 2047, "0178FF0008")]
+        public void ManagedOutputMatchesNativeFramesAndKnownBytes(
+            SignalStorageFormat format, int resolution, int minimum, int maximum, string expectedHex)
+        {
+            string path = CreateOutputPath();
+            int[] samples = [minimum, maximum, Sample.InvalidSampleAduValue];
+            using (var output = Record.Create(path, 200))
+            {
+                output.AddSignal(format);
+                if (format != SignalStorageFormat.Sf32Bit)
+                {
+                    Assert.Throws<ArgumentOutOfRangeException>(() => output.WriteFrame([minimum - 2]));
+                    Assert.Throws<ArgumentOutOfRangeException>(() => output.WriteFrame([maximum + 1]));
+                }
+                foreach (int sample in samples)
+                    output.WriteFrame([sample]);
+                output.Save();
+            }
+
+            Assert.That(File.ReadAllBytes(path + ".dat"), Is.EqualTo(Convert.FromHexString(expectedHex)));
+            try
+            {
+                var signals = new Signal[1];
+                Assert.That(PInvoke.isigopen(path, signals, signals.Length), Is.EqualTo(1));
+                Assert.That(signals[0].Format, Is.EqualTo(format));
+                Assert.That(signals[0].AdcResolution, Is.EqualTo(resolution));
+                Assert.That(signals[0].NumberOfSamples, Is.EqualTo(samples.Length));
+                Assert.That(PInvoke.sampfreq(null), Is.EqualTo(200));
+                var frame = new int[1];
+                foreach (int sample in samples)
+                {
+                    Assert.That(PInvoke.getframe(frame), Is.EqualTo(1));
+                    Assert.That(frame[0], Is.EqualTo(sample));
+                }
+                Assert.That(PInvoke.getframe(frame), Is.EqualTo(-1));
+            }
+            finally
+            {
+                Wfdb.Quit();
+            }
+        }
+
+        [Test]
+        public void WriteAndCopyFramesWithDifferentSamplesPerChannel()
+        {
+            string path = CreateOutputPath();
+            string copyPath = Path.Combine(directory, "copy");
+            int[][] expected = [[291, -2, -300], [-10, 250, 2048]];
+            using (var output = Record.Create(path, 125))
+            {
+                output.AddSignal(new Signal { Format = SignalStorageFormat.Sf16Bit, SamplesPerFrame = 2 });
+                output.AddSignal();
+                Assert.Throws<ArgumentException>(() => output.WriteFrame([1, 2]));
+                foreach (var frame in expected)
+                    output.WriteFrame(frame);
+                output.Save();
+            }
+
+            try
+            {
+                var signals = new Signal[2];
+                Assert.That(PInvoke.isigopen(path, signals, 2), Is.EqualTo(2));
+                Assert.That(signals.Select(signal => signal.SamplesPerFrame), Is.EqualTo(new[] { 2, 1 }));
+                var frame = new int[3];
+                foreach (var values in expected)
+                {
+                    Assert.That(PInvoke.getframe(frame), Is.EqualTo(2));
+                    Assert.That(frame, Is.EqualTo(values));
+                }
+                Assert.That(PInvoke.getframe(frame), Is.EqualTo(-1));
+            }
+            finally
+            {
+                Wfdb.Quit();
+            }
+
+            Wfdb.SetGVMode(GVMode.HighRes);
+            try
+            {
+                using var input = new Record(path);
+                input.Open();
+                Assert.That(PInvoke.getspf(), Is.EqualTo(2));
+                Assert.That(input.SamplingFrequency.Value, Is.EqualTo(125));
+                Assert.Throws<ArgumentOutOfRangeException>(() => input.GetFrames(-1));
+                var frames = input.GetFrames(3);
+                Assert.That(frames, Is.EqualTo(expected));
+                using var copy = input.CreateOutput(copyPath);
+                foreach (var frame in frames)
+                    copy.WriteFrame(frame);
+                copy.Save();
+            }
+            finally
+            {
+                Wfdb.SetGVMode(GVMode.LowRes);
+            }
+            Assert.That(File.ReadAllBytes(copyPath + ".dat"), Is.EqualTo(File.ReadAllBytes(path + ".dat")));
+            Assert.That(File.ReadAllLines(copyPath + ".hea")[1], Does.Contain("16x2"));
+        }
     }
 }

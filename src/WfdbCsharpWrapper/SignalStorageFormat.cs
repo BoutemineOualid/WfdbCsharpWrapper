@@ -56,6 +56,12 @@ namespace WfdbCsharpWrapper
         /// </summary>
         Sf16Bit = 16,
 
+        /// <summary>24-bit two's complement amplitudes, low byte first.</summary>
+        Sf24Bit = 24,
+
+        /// <summary>32-bit two's complement amplitudes, low byte first.</summary>
+        Sf32Bit = 32,
+
         /// <summary>
         /// 16-bit 2's complement amplitudes, high byte first
         /// </summary>

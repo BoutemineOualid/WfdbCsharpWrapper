@@ -16,11 +16,13 @@ With a C toolchain and `make` installed, run these commands from the extracted W
 
 ```sh
 wfdb_prefix="$HOME/.local/wfdb-10.7.0"
-./configure --prefix="$wfdb_prefix"
+CFLAGS="-O2 -fsigned-char" ./configure --prefix="$wfdb_prefix"
 make -C lib install
 ```
 
 Look for the installed shared library under the prefix’s `lib` or `lib64` directory.
+
+WFDB 10.7.0 needs signed `char` to read negative format 24 samples correctly on targets whose compilers default to unsigned `char`, including Linux arm64.
 
 ## Make the library available to .NET
 

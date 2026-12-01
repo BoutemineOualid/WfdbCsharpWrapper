@@ -1,6 +1,6 @@
 # WfdbCsharpWrapper
 
-WfdbCsharpWrapper is a handwritten C# interface to the native Waveform Database (WFDB) library. Use it to read waveform records, write digital samples in formats 16 and 212, and read and write standard WFDB annotations from .NET. The library also exposes low-level C bindings through `PInvoke`.
+WfdbCsharpWrapper is a handwritten C# interface to the native Waveform Database (WFDB) library. Use it to read waveform records, write digital samples in formats 16, 24, 32, 61, 80, 160, and 212, and read and write standard WFDB annotations from .NET. The library also exposes low-level C bindings through `PInvoke`.
 
 ## Build and test
 
@@ -27,7 +27,7 @@ Console.WriteLine($"First sample on channel 0 is {waveform[0].ReadNext().Adu} AD
 
 ## Write signal samples
 
-Create a record, add channels, and write one digital sample per channel in each frame. `Save()` publishes the signal data and header as `capture.dat` and `capture.hea`.
+Create a record, add channels, and write their digital samples in channel order. This example uses one sample per channel per frame. `Save()` publishes `capture.dat` and `capture.hea`.
 
 ```csharp
 using WfdbCsharpWrapper;
@@ -40,7 +40,7 @@ output.WriteFrame([-10, 2048]);
 output.Save();
 ```
 
-The example uses format 16. The writer also supports format 212. [Signal writing quickstart](docs/quickstart.md#write-digital-signals)
+The example uses format 16. [Supported formats](docs/quickstart.md#write-digital-signals) · [Runnable writing examples](docs/quickstart.md#run-the-writing-examples)
 
 ## Write annotations
 

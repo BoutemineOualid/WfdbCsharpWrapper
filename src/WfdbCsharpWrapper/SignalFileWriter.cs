@@ -11,9 +11,6 @@ namespace WfdbCsharpWrapper
     /// </summary>
     internal sealed class SignalFileWriter : IDisposable
     {
-        private const int Format212MissingSample = -2048;
-        private const int Format212MaxSample = 2047;
-
         private readonly string recordName;
         private readonly string dataPath;
         private readonly string headerPath;
@@ -67,6 +64,20 @@ namespace WfdbCsharpWrapper
                     throw new ArgumentException("Signal descriptions must contain printable ASCII characters.", nameof(signal));
         }
 
+        internal static (int Resolution, int Minimum, int Maximum) GetFormatInfo(SignalStorageFormat format)
+        {
+            return format switch
+            {
+                SignalStorageFormat.Sf80Bit => (8, sbyte.MinValue, sbyte.MaxValue),
+                SignalStorageFormat.Sf212Bit => (12, -2048, 2047),
+                SignalStorageFormat.Sf16Bit or SignalStorageFormat.Sf61Bit or SignalStorageFormat.Sf160Bit
+                    => (16, short.MinValue, short.MaxValue),
+                SignalStorageFormat.Sf24Bit => (24, -8_388_608, 8_388_607),
+                SignalStorageFormat.Sf32Bit => (32, int.MinValue, int.MaxValue),
+                _ => throw new NotSupportedException($"Writing signal format {(int)format} is unsupported.")
+            };
+        }
+
         internal void WriteFrame(ReadOnlySpan<int> samples, IReadOnlyList<Signal> signals)
         {
             lock (PInvoke.SignalOutputLock)
@@ -79,20 +90,19 @@ namespace WfdbCsharpWrapper
             int channelCount = signals.Count;
             if (channelCount == 0)
                 throw new InvalidOperationException("Add at least one signal before writing a frame.");
-            if (samples.Length != channelCount)
-                throw new ArgumentException("Supply exactly one sample per channel.", nameof(samples));
+            int frameWidth = frame?.Length ?? Record.GetFrameWidth(signals);
+            if (samples.Length != frameWidth)
+                throw new ArgumentException($"Supply exactly {frameWidth} samples in channel order.", nameof(samples));
             if (frameCount == int.MaxValue)
                 throw new InvalidOperationException("The record has reached the maximum supported frame count.");
 
             var format = signals[0].Format;
-            (int minimum, int maximum) = format == SignalStorageFormat.Sf212Bit
-                ? (Format212MissingSample, Format212MaxSample)
-                : (short.MinValue, short.MaxValue);
-            for (int channel = 0; channel < samples.Length; channel++)
+            var (_, minimum, maximum) = GetFormatInfo(format);
+            for (int index = 0; index < samples.Length; index++)
             {
-                int sample = samples[channel];
+                int sample = samples[index];
                 if (sample != Sample.InvalidSampleAduValue && (sample < minimum || sample > maximum))
-                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample for channel {channel} is outside the range for format {(int)format}.");
+                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample {index} is outside the range for format {(int)format}.");
             }
 
             if (frame == null)
@@ -100,7 +110,7 @@ namespace WfdbCsharpWrapper
             try
             {
                 if (frame == null)
-                    StartNativeOutput(signals);
+                    StartNativeOutput(signals, frameWidth);
                 EnsureNativeOutputIsOpen();
                 samples.CopyTo(frame);
                 if (PInvoke.PutVectorNative(frame) != channelCount)
@@ -114,12 +124,12 @@ namespace WfdbCsharpWrapper
             frameCount++;
         }
 
-        private void StartNativeOutput(IReadOnlyList<Signal> signals)
+        private void StartNativeOutput(IReadOnlyList<Signal> signals, int frameWidth)
         {
             CreateNativeScratch();
             var definitions = new Signal[signals.Count];
             var descriptions = new IntPtr[signals.Count];
-            frame = new int[signals.Count];
+            frame = new int[frameWidth];
             IntPtr dataName = Marshal.StringToHGlobalAnsi(nativeRecordPath + ".dat");
             try
             {
@@ -241,11 +251,12 @@ namespace WfdbCsharpWrapper
         private void StageHeader(string nativeHeaderPath, double samplingFrequency)
         {
             string[] lines = File.ReadAllLines(nativeHeaderPath, Encoding.ASCII);
-            if (lines.Length != frame.Length + 1)
+            if (lines.Length < 2)
                 throw new IOException("WFDB returned an unexpected output header.");
 
             string[] fields = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (fields.Length < 4 || fields[0] != nativeRecordPath)
+            if (fields.Length < 4 || fields[0] != nativeRecordPath ||
+                !int.TryParse(fields[1], out int channelCount) || channelCount != lines.Length - 1)
                 throw new IOException("WFDB returned an unexpected record line.");
 
             // Use the requested output frequency without changing the native input conversion state.

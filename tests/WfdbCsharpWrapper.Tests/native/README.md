@@ -2,6 +2,8 @@
 
 These shared libraries are built from the PhysioNet WFDB 10.7.0 C library. They support the bundled local fixtures and are built without libcurl or libFLAC. Linux builds target glibc 2.28 or later. Windows builds use the system Universal C Runtime.
 
+The rebuild script uses `-fsigned-char` because the WFDB 10.7.0 format 24 reader relies on signed bytes to decode negative samples.
+
 The [corresponding WFDB source](source/wfdb-10.7.0/) and its [GNU Library General Public License](source/wfdb-10.7.0/COPYING.LIB) are included. Notices for the Windows build toolchain are in [`licenses/`](licenses/). The source files are unchanged from the official release archive. The rebuild script generates the configured headers. [PhysioNet WFDB 10.7.0 release](https://physionet.org/content/wfdb/10.7.0/)
 
 ## Rebuild

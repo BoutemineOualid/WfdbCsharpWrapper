@@ -52,7 +52,7 @@ def build_library(build, rid, zig, clang, environment):
     output = build / rid / filename
     output.parent.mkdir()
     command.extend([
-        "-std=gnu11", "-O2", "-g0", "-DNOVALUES_H", "-DWFDB_LARGETIME", '-DVERSION="10.7.0"',
+        "-std=gnu11", "-O2", "-g0", "-fsigned-char", "-DNOVALUES_H", "-DWFDB_LARGETIME", '-DVERSION="10.7.0"',
         "-Wno-parentheses", "-Wno-return-type", "-Wno-dangling-else", "-Wno-implicit-int",
         "-Wno-date-time", "-o", str(output), *SOURCES, *link_libraries,
     ])
