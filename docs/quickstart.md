@@ -65,3 +65,20 @@ Use nonnegative sample indices and write in ascending order by sample index, sig
 `Annotation.CompareTo` compares sample indices, so sorted sets using the default comparer treat annotations at the same sample as one entry. `Annotation.Equals` and the equality operators compare sample index, type, and annotator number. When preparing annotations for `Write`, sort explicitly by the three write-order fields above.
 
 WFDB interprets leading `Note` annotations at sample zero with subtype zero as file metadata. Place ordinary notes after sample zero or give them a nonzero subtype.
+
+## Write digital signals
+
+Use `SignalWriter` to create a single-segment, format 16 record. All channels share one sampling rate. Pass one digital sample per channel to `WriteFrame`, in channel order.
+
+```csharp
+using WfdbCsharpWrapper;
+
+using var writer = new SignalWriter("capture", samplingFrequency: 250, channelCount: 2);
+writer.WriteFrame([291, -300]);
+writer.WriteFrame([-10, 2048]);
+writer.Complete();
+```
+
+`Complete()` publishes `capture.dat` followed by `capture.hea` in the requested directory and preserves any existing files. Disposing an incomplete writer discards its staged files. Use a record name of up to 50 ASCII letters, digits, or underscores. Samples are signed 16-bit ADU values, with `-32768` representing a missing sample. The header uses generic channel names and records no amplitude calibration. Keep both files together and open the record by its path without an extension.
+
+The writer uses managed file I/O. Reading the result through `Record` uses the native library. [WFDB signal formats](https://wfdb.io/spec/signal-files.html) · [WFDB header specification](https://wfdb.io/spec/header-files.html)
