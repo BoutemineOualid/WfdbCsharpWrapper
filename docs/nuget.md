@@ -18,4 +18,4 @@ Build a package locally from the repository root.
 dotnet pack src/WfdbCsharpWrapper/WfdbCsharpWrapper.csproj --configuration Release --output artifacts/nuget
 ```
 
-CI builds a NuGet artifact after the test matrix passes. Branch and pull request builds use a `-ci.<run>.<attempt>` suffix. Pushing a version tag such as `v1.0.0` or `v1.0.0-rc.1` uses the tag version and attaches the package to a GitHub Release. Tags with a prerelease suffix create prereleases. Packages are distributed through GitHub and can be installed from a local source.
+CI builds a NuGet artifact after the test matrix passes. Pull requests and pushes to `master` use a `-ci.<run>.<attempt>` suffix. Pushing a version tag such as `v1.0.0` or `v1.0.0-rc.1` uses the tag version and attaches the package to a GitHub Release. Tags with a prerelease suffix create prereleases. Packages are distributed through GitHub and can be installed from a local source.
