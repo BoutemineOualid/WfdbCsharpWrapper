@@ -25,6 +25,44 @@ Console.WriteLine($"{waveform.SamplingFrequency.Value} Hz");
 Console.WriteLine($"First sample on channel 0 is {waveform[0].ReadNext().Adu} ADU");
 ```
 
+## Write signal samples
+
+Create a record, add channels, and write one digital sample per channel in each frame. `Save()` publishes the signal data and header as `capture.dat` and `capture.hea`.
+
+```csharp
+using WfdbCsharpWrapper;
+
+using var output = Record.Create("capture", samplingFrequency: 250);
+output.AddSignal();
+output.AddSignal();
+output.WriteFrame([291, -300]);
+output.WriteFrame([-10, 2048]);
+output.Save();
+```
+
+The example uses format 16. The writer also supports format 212. [Signal writing quickstart](docs/quickstart.md#write-digital-signals)
+
+## Write annotations
+
+Open an annotator in write mode and write entries in sample order. This example creates `capture.notes` and adds a note at the second frame of the record above. Opening an output annotator replaces any existing file with the same extension.
+
+```csharp
+using WfdbCsharpWrapper;
+
+var notes = new Annotator { Name = "notes", Stat = Stat.Write };
+notes.Open("capture");
+try
+{
+    notes.Write(new Annotation { Time = 1, Type = AnnotationCode.Note, Aux = "Reviewed" });
+}
+finally
+{
+    notes.Close();
+}
+```
+
+See the [annotation quickstart](docs/quickstart.md#write-annotations) for the ordering rules and how to read the file back.
+
 ## Repository layout
 
 | Directory | Contents |

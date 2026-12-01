@@ -33,67 +33,44 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 
 namespace WfdbCsharpWrapper
 {
     /// <summary>
-    /// A signed integer type used to represent sample values, in units
-    /// of adus.
+    /// A digital sample in ADUs with an optional input signal number.
     /// </summary>
+    /// <remarks>Equality and ordering compare digital values. Physical conversions use the associated signal in the open WFDB input record.</remarks>
     public struct Sample : IComparable<Sample>, IEquatable<Sample>, IDisposable
     {
-        private int adu;
+        private readonly int adu;
+        private int signalNumberOffset;
         /// <summary>
         /// Gets the integer value of this sample.
         /// </summary>
         public int Adu
         {
             get { return adu; }
-            private set { this.adu = value; }
         }
 
         /// <summary>
-        /// Gets the Signal Number of the Current sample.
+        /// Gets the zero-based signal number or -1 for a sample without a signal.
         /// </summary>
-        public int SignalNumber 
+        public int SignalNumber
         {
-            get { return GetSignalNumber(this); }
-            internal set { RegisterSignalNumber(this, value); }
+            get { return signalNumberOffset - 1; }
         }
 
 
-        public Sample(int adu)
+        public Sample(int adu) : this(adu, -1)
+        {
+        }
+
+        internal Sample(int adu, int signalNumber)
         {
             this.adu = adu;
+            // A default sample has no signal association.
+            signalNumberOffset = signalNumber + 1;
         }
-
-        #region Signal Number Management
-
-        private static Dictionary<Sample, int> SignalNumbers = new Dictionary<Sample, int>();
-        private static int GetSignalNumber(Sample sample)
-        {
-            if (SignalNumbers.ContainsKey(sample))
-                return SignalNumbers[sample];
-            else
-                return -1;
-        }
-
-        private static void RegisterSignalNumber(Sample sample, int signalNumber)
-        {
-            if (SignalNumbers.ContainsKey(sample))
-                SignalNumbers[sample] = signalNumber;
-            else
-                SignalNumbers.Add(sample,signalNumber);
-        }
-
-        private static void UnregisterSignalNumber(Sample sample)
-        {
-            if (SignalNumbers.ContainsKey(sample))
-                SignalNumbers.Remove(sample);
-        }
-
-        #endregion
 
         #region Methods
 
@@ -106,9 +83,8 @@ namespace WfdbCsharpWrapper
         /// <returns>Sample object holding a reference for the converted value.</returns>
         public static Sample ToSample(Signal signal, double physUnit)
         {
-            Sample sample = PInvoke.physadu((int)signal.Number, physUnit);
-            sample.SignalNumber = signal.Number;
-            return sample;
+            int number = signal.Number;
+            return new Sample(PInvoke.physadu(number, physUnit), number);
         }
 
         /// <summary>
@@ -119,9 +95,8 @@ namespace WfdbCsharpWrapper
         /// <returns>Sample object holding a reference for the converted value.</returns>
         public static Sample ToSample(Signal signal, int microvolts)
         {
-            Sample sample = PInvoke.muvadu((int)signal.Number, microvolts);
-            sample.SignalNumber = signal.Number;
-            return sample;
+            int number = signal.Number;
+            return new Sample(PInvoke.muvadu(number, microvolts), number);
         }
 
         /// <summary>
@@ -176,25 +151,9 @@ namespace WfdbCsharpWrapper
         /// <returns>A list containing all available samples.</returns>
         public static IEnumerable<Sample> GetSamples(Signal signal)
         {
-            int ret = 0;
             signal.Seek(Time.Zero);
-            for (int i = 0; i < signal.NumberOfSamples; i++)
-            {
-                // A row contains n columns where n is the number of available signals in the record holding the provided signal.
-                var row = new Sample[signal.Record.signals.Count];
-                // Read the current row
-                ret = PInvoke.getvec(row);
-                if (ret == -1) // end of data
-                    yield break;
-                else if (ret == -3)
-                    throw new NotSupportedException("Unexpected physical end of file.");
-                else if (ret == -4)
-                    throw new NotSupportedException("Checksum error.");
-                
-                // now save a reference
-                row[signal.Number].SignalNumber = signal.Number;
-                yield return row[signal.Number];
-            }
+            foreach (var sample in GetSamples(signal, Math.Max(0, signal.NumberOfSamples)))
+                yield return sample;
         }
 
         /// <summary>
@@ -205,22 +164,20 @@ namespace WfdbCsharpWrapper
         /// <returns>A list of sample vectors where each entry holds an array containing the available samples at the current pointer in each signal.</returns>
         public static IEnumerable<Sample[]> GetSamples(int numberOfSamples, int signalsCount)
         {
-            int ret = 0;
+            if (numberOfSamples <= 0)
+                yield break;
+
+            var digitalValues = new int[signalsCount];
             for (int i = 0; i < numberOfSamples; i++)
             {
                 var samples = new Sample[signalsCount];
-                // Read the current row
-                ret = PInvoke.getvec(samples);
+                int ret = PInvoke.ReadSampleVector(samples, digitalValues);
                 if (ret == -1) // end of data
                     yield break;
                 else if (ret == -3)
                     throw new NotSupportedException("Unexpected physical end of file.");
                 else if (ret == -4)
                     throw new NotSupportedException("Checksum error.");
-                for (int j = 0; j < signalsCount; j++)
-                {
-                    samples[j].SignalNumber = j;
-                }
                 yield return samples;
             }
         }
@@ -235,23 +192,21 @@ namespace WfdbCsharpWrapper
         {
             if (numberOfSamples < 0)
                 throw new ArgumentException("Positive value expected.", "numberOfSamples");
+            if (numberOfSamples == 0)
+                yield break;
 
-            int ret = 0;
+            var digitalValues = new int[signal.Record.signals.Count];
+            int channel = signal.Number;
             for (int i = 0; i < numberOfSamples; i++)
             {
-                // A row contains n columns where n is the number of available signals in the record holding the provided signal.
-                var row = new Sample[signal.Record.signals.Count];
-                // Read the current row
-                ret = PInvoke.getvec(row);
+                int ret = PInvoke.GetVectorNative(digitalValues);
                 if (ret == -1) // end of data
                     yield break;
                 else if (ret == -3)
                     throw new NotSupportedException("Unexpected physical end of file.");
                 else if (ret == -4)
                     throw new NotSupportedException("Checksum error.");
-                // now save a reference
-                row[signal.Number].SignalNumber = signal.Number;
-                yield return row[signal.Number];
+                yield return new Sample(digitalValues[channel], channel);
             }
         }
 
@@ -260,7 +215,7 @@ namespace WfdbCsharpWrapper
         #region Operator overloads
         public static implicit operator Sample(int adu)
         {
-            return new Sample { Adu = adu };
+            return new Sample(adu);
         }
 
         public static implicit operator int(Sample sample)
@@ -297,7 +252,7 @@ namespace WfdbCsharpWrapper
 
         public void Dispose()
         {
-            UnregisterSignalNumber(this);
+            signalNumberOffset = 0;
         }
     }
 }
