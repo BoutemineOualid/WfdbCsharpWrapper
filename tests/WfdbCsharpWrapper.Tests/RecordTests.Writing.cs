@@ -26,7 +26,7 @@ namespace WfdbCsharpWrapper.Test
         }
 
         [Test]
-        public void CompleteWritesExpectedFilesThatTheNativeReaderCanOpen()
+        public void SaveWritesExpectedFilesThatTheNativeReaderCanOpen()
         {
             string recordPath = CreateOutputPath();
             using var writer = Record.Create(recordPath, 125.5);
@@ -36,7 +36,7 @@ namespace WfdbCsharpWrapper.Test
             writer.WriteFrame([291, -32768]);
             Assert.That(File.Exists(recordPath + ".dat"), Is.False);
             Assert.That(File.Exists(recordPath + ".hea"), Is.False);
-            writer.Complete();
+            writer.Save();
 
             Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(new byte[]
             {
@@ -66,12 +66,12 @@ namespace WfdbCsharpWrapper.Test
             Assert.Throws<InvalidOperationException>(() => writer.WriteFrame([]));
             writer.AddSignal();
             writer.AddSignal();
-            Assert.Throws<InvalidOperationException>(() => writer.Complete());
+            Assert.Throws<InvalidOperationException>(() => writer.Save());
             Assert.Throws<ArgumentException>(() => writer.WriteFrame([1]));
             Assert.Throws<ArgumentOutOfRangeException>(() => writer.WriteFrame([1, 32768]));
             Assert.Throws<ArgumentOutOfRangeException>(() => writer.WriteFrame([-32769, 1]));
             writer.WriteFrame([1, 2]);
-            writer.Complete();
+            writer.Save();
 
             Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(new byte[] { 1, 0, 2, 0 }));
             Assert.Throws<ObjectDisposedException>(() => writer.WriteFrame([3, 4]));
@@ -90,7 +90,7 @@ namespace WfdbCsharpWrapper.Test
         }
 
         [Test]
-        public void CompletionPreservesAnExistingHeaderAndCleansUpItsOwnData()
+        public void SavePreservesAnExistingHeaderAndCleansUpItsOwnData()
         {
             string recordPath = CreateOutputPath();
             using var writer = Record.Create(recordPath, 100);
@@ -99,7 +99,7 @@ namespace WfdbCsharpWrapper.Test
             string header = recordPath + ".hea";
             File.WriteAllText(header, "Existing header");
 
-            Assert.Throws<IOException>(() => writer.Complete());
+            Assert.Throws<IOException>(() => writer.Save());
             Assert.That(File.ReadAllText(header), Is.EqualTo("Existing header"));
             Assert.That(Directory.GetFiles(directory).Select(Path.GetFileName), Is.EqualTo(new[] { "trial.hea" }));
             Assert.Throws<IOException>(() => Record.Create(recordPath, 100));
@@ -122,7 +122,7 @@ namespace WfdbCsharpWrapper.Test
                 Assert.Throws<InvalidOperationException>(() => writer[0].ReadNext());
                 Assert.Throws<InvalidOperationException>(() => writer.GetSamples(1));
                 writer.WriteFrame([291, -300]);
-                writer.Complete();
+                writer.Save();
             }
 
             Assert.That(signal.ReadNext().Adu, Is.EqualTo(firstSample));
@@ -161,7 +161,7 @@ namespace WfdbCsharpWrapper.Test
             Assert.Throws<InvalidOperationException>(() => output.AddSignal());
             Assert.Throws<InvalidOperationException>(() => output.RemoveSignal(0));
             Assert.Throws<InvalidOperationException>(() => output.SamplingFrequency = 250);
-            output.Complete();
+            output.Save();
         }
 
         [Test]
@@ -171,13 +171,13 @@ namespace WfdbCsharpWrapper.Test
             using (var source = new Record("data/100s"))
             {
                 source.Open();
-                var error = Assert.Throws<NotSupportedException>(() => source.CreateOutput(recordPath));
-                Assert.That(error.Message, Does.Contain("212"));
+                var error = Assert.Throws<NotSupportedException>(() => source.CreateOutput(recordPath, SignalStorageFormat.Sf8Bit));
+                Assert.That(error.Message, Does.Contain("format 8"));
                 Assert.That(Directory.GetFileSystemEntries(directory), Is.Empty);
 
                 using var copy = source.CreateOutput(recordPath, SignalStorageFormat.Sf16Bit);
                 copy.WriteFrame([995, 1011]);
-                copy.Complete();
+                copy.Save();
             }
 
             string copyPath = Path.Combine(directory, "copy");
@@ -193,9 +193,82 @@ namespace WfdbCsharpWrapper.Test
                 Assert.That(format16Copy.Signals.Select(signal => signal.Format),
                     Is.EqualTo(new[] { SignalStorageFormat.Sf16Bit, SignalStorageFormat.Sf16Bit }));
                 format16Copy.WriteFrame([995, 1011]);
-                format16Copy.Complete();
+                format16Copy.Save();
             }
             Assert.That(File.ReadAllLines(copyPath + ".hea")[1], Is.EqualTo("copy.dat 16 200 11 1024 995 995 0 MLII"));
+        }
+
+        [Test]
+        public void Format212PacksSamplesAcrossFramesAndSavesTheOddTail()
+        {
+            string recordPath = CreateOutputPath();
+            using (var output = Record.Create(recordPath, 125))
+            {
+                output.AddSignal(SignalStorageFormat.Sf212Bit);
+                output.WriteFrame([291]);
+                Assert.Throws<ArgumentOutOfRangeException>(() => output.WriteFrame([2048]));
+                Assert.Throws<ArgumentOutOfRangeException>(() => output.WriteFrame([-2049]));
+                output.WriteFrame([Sample.InvalidSampleAduValue]);
+                output.WriteFrame([-1]);
+                output.WriteFrame([2047]);
+                output.WriteFrame([-2048]);
+                output.Save();
+                Assert.Throws<ObjectDisposedException>(() => output.WriteFrame([1]));
+            }
+
+            Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(new byte[]
+            {
+                0x23, 0x81, 0x00, 0xff, 0x7f, 0xff, 0x00, 0x08
+            }));
+            Assert.That(File.ReadAllLines(recordPath + ".hea")[1], Is.EqualTo("trial.dat 212 0 12 0 291 -1759 0 Channel 1"));
+
+            using var input = new Record(recordPath);
+            input.Open();
+            Assert.That(input[0].NumberOfSamples, Is.EqualTo(5));
+            Assert.That(input[0].Format, Is.EqualTo(SignalStorageFormat.Sf212Bit));
+            Assert.That(input.GetSamples(6).Select(frame => frame[0].Adu),
+                Is.EqualTo(new[] { 291, Sample.InvalidSampleAduValue, -1, 2047, Sample.InvalidSampleAduValue }));
+        }
+
+        [Test]
+        public void CopyPreservesFormat212FromTheNativeFixture()
+        {
+            string recordPath = CreateOutputPath();
+            const int framesToCopy = 5;
+            int[][] expectedFrames;
+            using (var source = new Record("data/100s"))
+            {
+                source.Open();
+                using var output = source.CreateOutput(recordPath);
+                expectedFrames = source.GetSamples(framesToCopy)
+                    .Select(frame => frame.Select(sample => sample.Adu).ToArray()).ToArray();
+                foreach (var frame in expectedFrames)
+                    output.WriteFrame(frame);
+                output.Save();
+            }
+
+            var originalBytes = new byte[framesToCopy * 3];
+            using (var original = File.OpenRead("data/100s.dat"))
+                original.ReadExactly(originalBytes);
+            Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(originalBytes));
+
+            using var copy = new Record(recordPath);
+            copy.Open();
+            Assert.That(copy.Signals.Select(signal => signal.Format),
+                Is.EqualTo(new[] { SignalStorageFormat.Sf212Bit, SignalStorageFormat.Sf212Bit }));
+            Assert.That(copy.GetSamples(framesToCopy + 1).Select(frame => frame.Select(sample => sample.Adu).ToArray()),
+                Is.EqualTo(expectedFrames));
+        }
+
+        [Test]
+        public void OutputRejectsMixedFormatsInOneSignalFile()
+        {
+            using var output = Record.Create(CreateOutputPath(), 100);
+            output.AddSignal(SignalStorageFormat.Sf212Bit);
+            Assert.Throws<NotSupportedException>(() => output.AddSignal(SignalStorageFormat.Sf16Bit));
+            Assert.That(output.Signals.Single().Format, Is.EqualTo(SignalStorageFormat.Sf212Bit));
+            output.WriteFrame([42]);
+            output.Save();
         }
     }
 }

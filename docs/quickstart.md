@@ -68,7 +68,7 @@ WFDB interprets leading `Note` annotations at sample zero with subtype zero as f
 
 ## Write digital signals
 
-Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and sampling rate. The first encoder supports format 16 with one digital sample per channel per frame.
+Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and sampling rate. The writer supports formats 16 and 212 with one digital sample per channel per frame. All channels in the output file share one format.
 
 ```csharp
 using WfdbCsharpWrapper;
@@ -78,11 +78,13 @@ output.AddSignal();
 output.AddSignal();
 output.WriteFrame([291, -300]);
 output.WriteFrame([-10, 2048]);
-output.Complete();
+output.Save();
 ```
 
-`Complete()` publishes `capture.dat` followed by `capture.hea` in the requested directory and preserves any existing files. Disposing an incomplete output record discards its staged files. Use a record name of up to 50 ASCII letters, digits, or underscores. Samples are signed 16-bit ADU values, with `-32768` representing a missing sample. The parameterless `AddSignal()` uses a generic channel name and no amplitude calibration. Pass a `Signal` to supply channel metadata.
+`Save()` finishes writing and publishes `capture.dat` followed by `capture.hea` in the requested directory. Disposing an unsaved output record discards its staged files. Use a record name of up to 50 ASCII letters, digits, or underscores. The parameterless `AddSignal()` selects format 16. Use `AddSignal(SignalStorageFormat.Sf212Bit)` for format 212, or pass a `Signal` to supply channel metadata.
 
-Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata, sampling frequency, and formats. If the source format has no encoder, pass `SignalStorageFormat.Sf16Bit` to choose format 16 explicitly. Read frames from the source and pass the digital samples to the destination in channel order.
+Format 16 accepts values from -32767 through 32767 and format 212 accepts values from -2047 through 2047. Use `Sample.InvalidSampleAduValue` to write a missing sample in either format. Format 212 stores missing samples as -2048.
 
-An output record uses managed file I/O, so an input record can stay open while a different record is being written. Use one producer per output record. After completion, close the source and open the destination as a new input record to read its samples. [WFDB signal formats](https://wfdb.io/spec/signal-files.html) · [WFDB header specification](https://wfdb.io/spec/header-files.html)
+Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata, sampling frequency, and formats. Pass a supported format explicitly to convert the encoding. Read frames from the source and pass the digital samples to the destination in channel order.
+
+An output record uses managed file I/O, so an input record can stay open while a different record is being written. Use one producer per output record. After saving, close the source and open the destination as a new input record to read its samples. [WFDB signal formats](https://wfdb.io/spec/signal-files.html) · [WFDB header specification](https://wfdb.io/spec/header-files.html)

@@ -7,7 +7,7 @@
     <PackageId>WfdbCsharpWrapper</PackageId>
     <VersionPrefix>1.0.0</VersionPrefix>
     <Authors>Oualid Boutemine</Authors>
-    <Description>Handwritten .NET bindings for reading WFDB records and writing format 16 signals and standard annotations.</Description>
+    <Description>Handwritten .NET bindings for reading WFDB records and writing format 16 and 212 signals and standard annotations.</Description>
     <RepositoryUrl>https://github.com/BoutemineOualid/WfdbCsharpWrapper</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>nuget.md</PackageReadmeFile>

@@ -7,10 +7,13 @@ using System.Text;
 namespace WfdbCsharpWrapper
 {
     /// <summary>
-    /// Creates a single-segment, format 16 WFDB record with one digital sample per channel per frame.
+    /// Stages signal samples and publishes a single-segment WFDB record.
     /// </summary>
-    internal sealed class Format16SignalWriter : IDisposable
+    internal sealed class SignalFileWriter : IDisposable
     {
+        private const int Format212MissingSample = -2048;
+        private const int Format212MaxSample = 2047;
+
         private readonly string recordName;
         private readonly string dataPath;
         private readonly string headerPath;
@@ -20,10 +23,11 @@ namespace WfdbCsharpWrapper
         private byte[] frameBytes;
         private short[] initialValues;
         private short[] checksums;
+        private int? pending212Sample;
         private int frameCount;
         private bool disposed;
 
-        internal Format16SignalWriter(string recordPath)
+        internal SignalFileWriter(string recordPath)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(recordPath);
             string fullPath = Path.GetFullPath(recordPath);
@@ -65,9 +69,10 @@ namespace WfdbCsharpWrapper
                     throw new ArgumentException("Signal descriptions must contain printable ASCII characters.", nameof(signal));
         }
 
-        internal void WriteFrame(ReadOnlySpan<int> samples, int channelCount)
+        internal void WriteFrame(ReadOnlySpan<int> samples, IReadOnlyList<Signal> signals)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            int channelCount = signals.Count;
             if (channelCount == 0)
                 throw new InvalidOperationException("Add at least one signal before writing a frame.");
             if (samples.Length != channelCount)
@@ -75,25 +80,32 @@ namespace WfdbCsharpWrapper
             if (frameCount == int.MaxValue)
                 throw new InvalidOperationException("The record has reached the maximum supported frame count.");
 
+            var format = signals[0].Format;
+            (int minimum, int maximum) = format == SignalStorageFormat.Sf212Bit
+                ? (Format212MissingSample, Format212MaxSample)
+                : (short.MinValue, short.MaxValue);
             for (int channel = 0; channel < samples.Length; channel++)
             {
                 int sample = samples[channel];
-                if (sample is < short.MinValue or > short.MaxValue)
-                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample for channel {channel} is outside the signed 16-bit range.");
+                if (sample != Sample.InvalidSampleAduValue && (sample < minimum || sample > maximum))
+                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample for channel {channel} is outside the range for format {(int)format}.");
             }
 
             try
             {
                 if (data == null)
                 {
-                    frameBytes = new byte[checked(channelCount * sizeof(short))];
+                    // An odd channel count can complete a pair left over from the preceding frame.
+                    int byteCapacity = format == SignalStorageFormat.Sf212Bit
+                        ? checked((channelCount / 2 + channelCount % 2) * 3)
+                        : checked(channelCount * sizeof(short));
+                    frameBytes = new byte[byteCapacity];
                     initialValues = new short[channelCount];
                     checksums = new short[channelCount];
                     data = new FileStream(stagedDataPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 }
-                for (int channel = 0; channel < samples.Length; channel++)
-                    BinaryPrimitives.WriteInt16LittleEndian(frameBytes.AsSpan(channel * sizeof(short)), (short)samples[channel]);
-                data.Write(frameBytes);
+                int byteCount = format == SignalStorageFormat.Sf212Bit ? Encode212(samples) : Encode16(samples);
+                data.Write(frameBytes.AsSpan(0, byteCount));
             }
             catch (IOException)
             {
@@ -103,22 +115,61 @@ namespace WfdbCsharpWrapper
 
             for (int channel = 0; channel < samples.Length; channel++)
             {
+                short storedSample = (short)(format == SignalStorageFormat.Sf212Bit ? GetFormat212Value(samples[channel]) : samples[channel]);
                 if (frameCount == 0)
-                    initialValues[channel] = (short)samples[channel];
-                checksums[channel] = unchecked((short)(checksums[channel] + samples[channel]));
+                    initialValues[channel] = storedSample;
+                checksums[channel] = unchecked((short)(checksums[channel] + storedSample));
             }
             frameCount++;
         }
 
-        internal void Complete(IReadOnlyList<Signal> signals, double samplingFrequency)
+        private int Encode16(ReadOnlySpan<int> samples)
+        {
+            for (int channel = 0; channel < samples.Length; channel++)
+                BinaryPrimitives.WriteInt16LittleEndian(frameBytes.AsSpan(channel * sizeof(short)), (short)samples[channel]);
+            return samples.Length * sizeof(short);
+        }
+
+        private int Encode212(ReadOnlySpan<int> samples)
+        {
+            int byteCount = 0;
+            foreach (int value in samples)
+            {
+                int sample = GetFormat212Value(value) & 0xfff;
+                if (pending212Sample is not int first)
+                {
+                    pending212Sample = sample;
+                    continue;
+                }
+
+                frameBytes[byteCount++] = (byte)(first & 0xff);
+                frameBytes[byteCount++] = (byte)((first >> 8) | ((sample >> 8) << 4));
+                frameBytes[byteCount++] = (byte)(sample & 0xff);
+                pending212Sample = null;
+            }
+            return byteCount;
+        }
+
+        private static int GetFormat212Value(int sample)
+        {
+            return sample == Sample.InvalidSampleAduValue ? Format212MissingSample : sample;
+        }
+
+        internal void Save(IReadOnlyList<Signal> signals, double samplingFrequency)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (frameCount == 0)
-                throw new InvalidOperationException("Write at least one frame before completing the record.");
+                throw new InvalidOperationException("Write at least one frame before saving the record.");
 
             bool dataPublished = false;
             try
             {
+                if (pending212Sample is int last)
+                {
+                    Span<byte> trailingBytes = stackalloc byte[2];
+                    BinaryPrimitives.WriteUInt16LittleEndian(trailingBytes, (ushort)last);
+                    data.Write(trailingBytes);
+                }
                 data.Dispose();
                 using (var header = new StreamWriter(new FileStream(stagedHeaderPath, FileMode.CreateNew, FileAccess.Write), Encoding.ASCII))
                 {
@@ -136,7 +187,7 @@ namespace WfdbCsharpWrapper
                             ? FormattableString.Invariant($"Channel {channel + 1}")
                             : signal.Description;
                         header.WriteLine(FormattableString.Invariant(
-                            $"{recordName}.dat 16 {gain} {signal.AdcResolution} {signal.AdcZero} {initialValues[channel]} {checksums[channel]} 0 {description}"));
+                            $"{recordName}.dat {(int)signal.Format} {gain} {signal.AdcResolution} {signal.AdcZero} {initialValues[channel]} {checksums[channel]} 0 {description}"));
                     }
                 }
 
