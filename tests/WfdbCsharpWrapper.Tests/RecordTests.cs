@@ -37,7 +37,7 @@ using Assert = NUnit.Framework.Legacy.ClassicAssert;
 namespace WfdbCsharpWrapper.Test
 {
     [TestFixture]
-    class RecordTests
+    partial class RecordTests
     {
         [OneTimeTearDown]
         public void TestFixtureTearDown()

@@ -65,3 +65,24 @@ Use nonnegative sample indices and write in ascending order by sample index, sig
 `Annotation.CompareTo` compares sample indices, so sorted sets using the default comparer treat annotations at the same sample as one entry. `Annotation.Equals` and the equality operators compare sample index, type, and annotator number. When preparing annotations for `Write`, sort explicitly by the three write-order fields above.
 
 WFDB interprets leading `Note` annotations at sample zero with subtype zero as file metadata. Place ordinary notes after sample zero or give them a nonzero subtype.
+
+## Write digital signals
+
+Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and sampling rate. The first encoder supports format 16 with one digital sample per channel per frame.
+
+```csharp
+using WfdbCsharpWrapper;
+
+using var output = Record.Create("capture", samplingFrequency: 250);
+output.AddSignal();
+output.AddSignal();
+output.WriteFrame([291, -300]);
+output.WriteFrame([-10, 2048]);
+output.Complete();
+```
+
+`Complete()` publishes `capture.dat` followed by `capture.hea` in the requested directory and preserves any existing files. Disposing an incomplete output record discards its staged files. Use a record name of up to 50 ASCII letters, digits, or underscores. Samples are signed 16-bit ADU values, with `-32768` representing a missing sample. The parameterless `AddSignal()` uses a generic channel name and no amplitude calibration. Pass a `Signal` to supply channel metadata.
+
+Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata, sampling frequency, and formats. If the source format has no encoder, pass `SignalStorageFormat.Sf16Bit` to choose format 16 explicitly. Read frames from the source and pass the digital samples to the destination in channel order.
+
+An output record uses managed file I/O, so an input record can stay open while a different record is being written. Use one producer per output record. After completion, close the source and open the destination as a new input record to read its samples. [WFDB signal formats](https://wfdb.io/spec/signal-files.html) · [WFDB header specification](https://wfdb.io/spec/header-files.html)
