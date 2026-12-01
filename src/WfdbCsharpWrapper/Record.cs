@@ -221,7 +221,7 @@ namespace WfdbCsharpWrapper
         /// <summary>Finishes writing and publishes the output data and header files.</summary>
         public void Save()
         {
-            GetOutput().Save(signals, samplingFrequency.Value);
+            GetOutput().Save(samplingFrequency.Value);
             IsNew = false;
         }
 

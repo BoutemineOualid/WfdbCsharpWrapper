@@ -112,23 +112,27 @@ namespace WfdbCsharpWrapper.Test
             using var input = new Record("data/100s");
             input.Open();
             var signal = input[0];
-            int firstSample = signal.InitValue.Adu;
+            var sourceFrames = input.GetSamples(3);
+            input.Seek(0);
 
             using (var writer = input.CreateOutput(recordPath, SignalStorageFormat.Sf16Bit))
             {
+                writer.SamplingFrequency = 125;
                 Assert.That(writer[0].Description, Is.EqualTo(signal.Description));
                 Assert.That(writer[0].Format, Is.EqualTo(SignalStorageFormat.Sf16Bit));
                 Assert.That(writer[0].Gain.Value, Is.EqualTo(signal.Gain.Value));
                 Assert.Throws<InvalidOperationException>(() => writer[0].ReadNext());
                 Assert.Throws<InvalidOperationException>(() => writer.GetSamples(1));
                 writer.WriteFrame([291, -300]);
+                Assert.That(input.GetSamples(1).Single(), Is.EqualTo(sourceFrames[0]));
                 writer.Save();
+                Assert.That(input.GetSamples(1).Single(), Is.EqualTo(sourceFrames[1]));
             }
 
-            Assert.That(signal.ReadNext().Adu, Is.EqualTo(firstSample));
-            Assert.That(input.SamplingFrequency.Value, Is.EqualTo(360));
+            Assert.That(input.GetSamples(1).Single(), Is.EqualTo(sourceFrames[2]));
+            Assert.That((int)Time.Parse("1"), Is.EqualTo(360));
             var header = File.ReadAllLines(recordPath + ".hea");
-            Assert.That(header[0], Is.EqualTo("trial 2 360 1"));
+            Assert.That(header[0], Is.EqualTo("trial 2 125 1"));
             Assert.That(header[1], Is.EqualTo("trial.dat 16 200 11 1024 291 291 0 MLII"));
         }
 
@@ -228,6 +232,82 @@ namespace WfdbCsharpWrapper.Test
             Assert.That(input[0].Format, Is.EqualTo(SignalStorageFormat.Sf212Bit));
             Assert.That(input.GetSamples(6).Select(frame => frame[0].Adu),
                 Is.EqualTo(new[] { 291, Sample.InvalidSampleAduValue, -1, 2047, Sample.InvalidSampleAduValue }));
+        }
+
+        [Test]
+        public void Format212UsesNativeInitialValueForAMissingFirstSample()
+        {
+            string recordPath = CreateOutputPath();
+            using (var output = Record.Create(recordPath, 100))
+            {
+                output.AddSignal(SignalStorageFormat.Sf212Bit);
+                output.WriteFrame([Sample.InvalidSampleAduValue]);
+                output.Save();
+            }
+
+            Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(new byte[] { 0x00, 0x08 }));
+            Assert.That(File.ReadAllLines(recordPath + ".hea")[1], Is.EqualTo("trial.dat 212 0 12 0 -32768 -2048 0 Channel 1"));
+        }
+
+        [Test]
+        public void NativeSignalOutputRejectsASecondWriterUntilTheFirstCloses()
+        {
+            using var first = Record.Create(CreateOutputPath(), 125);
+            using var second = Record.Create(Path.Combine(directory, "second"), 250);
+            first.AddSignal();
+            second.AddSignal();
+            first.WriteFrame([321]);
+
+            Assert.Throws<InvalidOperationException>(() => second.WriteFrame([123]));
+            Assert.Throws<InvalidOperationException>(() => PInvoke.putvec([123]));
+            Assert.Throws<InvalidOperationException>(() => PInvoke.osigfopen(null, 0));
+            first.Save();
+            second.WriteFrame([456]);
+            second.Save();
+
+            Assert.That(File.ReadAllBytes(first.Name + ".dat"), Is.EqualTo(new byte[] { 0x41, 0x01 }));
+            Assert.That(File.ReadAllBytes(second.Name + ".dat"), Is.EqualTo(new byte[] { 0xc8, 0x01 }));
+        }
+
+        [Test]
+        public void QuitInvalidatesTheOutputWithoutClosingItsReplacement()
+        {
+            using var interrupted = Record.Create(CreateOutputPath(), 125);
+            interrupted.AddSignal();
+            interrupted.WriteFrame([321]);
+            Wfdb.Quit();
+
+            using var replacement = Record.Create(Path.Combine(directory, "replacement"), 125);
+            replacement.AddSignal();
+            replacement.WriteFrame([456]);
+            Assert.Throws<InvalidOperationException>(() => interrupted.Save());
+            replacement.Save();
+
+            Assert.That(File.Exists(interrupted.Name + ".dat"), Is.False);
+            Assert.That(File.Exists(interrupted.Name + ".hea"), Is.False);
+            Assert.That(File.ReadAllBytes(replacement.Name + ".dat"), Is.EqualTo(new byte[] { 0xc8, 0x01 }));
+        }
+
+        [Test]
+        public void SavePublishesPortableFilesInADirectoryWithSpaces()
+        {
+            CreateOutputPath();
+            string destination = Path.Combine(directory, "with spaces");
+            Directory.CreateDirectory(destination);
+            string recordPath = Path.Combine(destination, "trial");
+
+            using var output = Record.Create(recordPath, 125.125);
+            output.AddSignal();
+            output.WriteFrame([-3]);
+            output.Save();
+
+            Assert.That(File.ReadAllLines(recordPath + ".hea"), Is.EqualTo(new[]
+            {
+                "trial 1 125.125 1",
+                "trial.dat 16 0 16 0 -3 -3 0 Channel 1"
+            }));
+            Assert.That(File.ReadAllBytes(recordPath + ".dat"), Is.EqualTo(new byte[] { 0xfd, 0xff }));
+            Assert.That(Directory.GetFiles(destination).Length, Is.EqualTo(2));
         }
 
         [Test]

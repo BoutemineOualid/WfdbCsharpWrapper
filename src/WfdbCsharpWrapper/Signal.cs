@@ -722,6 +722,14 @@ namespace WfdbCsharpWrapper
             return definition;
         }
 
+        internal Signal WithNativeOutputNames(IntPtr dataFileName, IntPtr channelDescription)
+        {
+            var definition = this;
+            definition.fileName = dataFileName;
+            definition.description = channelDescription;
+            return definition;
+        }
+
         #region Operators overloads
         public static bool operator ==(Signal value1, Signal value2)
         {

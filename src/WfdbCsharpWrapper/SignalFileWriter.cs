@@ -1,7 +1,7 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace WfdbCsharpWrapper
@@ -19,11 +19,9 @@ namespace WfdbCsharpWrapper
         private readonly string headerPath;
         private readonly string stagedDataPath;
         private readonly string stagedHeaderPath;
-        private FileStream data;
-        private byte[] frameBytes;
-        private short[] initialValues;
-        private short[] checksums;
-        private int? pending212Sample;
+        private string scratchDirectory;
+        private string nativeRecordPath;
+        private int[] frame;
         private int frameCount;
         private bool disposed;
 
@@ -71,6 +69,12 @@ namespace WfdbCsharpWrapper
 
         internal void WriteFrame(ReadOnlySpan<int> samples, IReadOnlyList<Signal> signals)
         {
+            lock (PInvoke.SignalOutputLock)
+                WriteFrameCore(samples, signals);
+        }
+
+        private void WriteFrameCore(ReadOnlySpan<int> samples, IReadOnlyList<Signal> signals)
+        {
             ObjectDisposedException.ThrowIf(disposed, this);
             int channelCount = signals.Count;
             if (channelCount == 0)
@@ -91,71 +95,107 @@ namespace WfdbCsharpWrapper
                     throw new ArgumentOutOfRangeException(nameof(samples), $"Sample for channel {channel} is outside the range for format {(int)format}.");
             }
 
+            if (frame == null)
+                PInvoke.EnsureManagedSignalOutputAvailable();
             try
             {
-                if (data == null)
-                {
-                    // An odd channel count can complete a pair left over from the preceding frame.
-                    int byteCapacity = format == SignalStorageFormat.Sf212Bit
-                        ? checked((channelCount / 2 + channelCount % 2) * 3)
-                        : checked(channelCount * sizeof(short));
-                    frameBytes = new byte[byteCapacity];
-                    initialValues = new short[channelCount];
-                    checksums = new short[channelCount];
-                    data = new FileStream(stagedDataPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                }
-                int byteCount = format == SignalStorageFormat.Sf212Bit ? Encode212(samples) : Encode16(samples);
-                data.Write(frameBytes.AsSpan(0, byteCount));
+                if (frame == null)
+                    StartNativeOutput(signals);
+                EnsureNativeOutputIsOpen();
+                samples.CopyTo(frame);
+                if (PInvoke.PutVectorNative(frame) != channelCount)
+                    throw NativeWriteError("writing a signal frame");
             }
-            catch (IOException)
+            catch
             {
                 Dispose();
                 throw;
             }
-
-            for (int channel = 0; channel < samples.Length; channel++)
-            {
-                short storedSample = (short)(format == SignalStorageFormat.Sf212Bit ? GetFormat212Value(samples[channel]) : samples[channel]);
-                if (frameCount == 0)
-                    initialValues[channel] = storedSample;
-                checksums[channel] = unchecked((short)(checksums[channel] + storedSample));
-            }
             frameCount++;
         }
 
-        private int Encode16(ReadOnlySpan<int> samples)
+        private void StartNativeOutput(IReadOnlyList<Signal> signals)
         {
-            for (int channel = 0; channel < samples.Length; channel++)
-                BinaryPrimitives.WriteInt16LittleEndian(frameBytes.AsSpan(channel * sizeof(short)), (short)samples[channel]);
-            return samples.Length * sizeof(short);
-        }
-
-        private int Encode212(ReadOnlySpan<int> samples)
-        {
-            int byteCount = 0;
-            foreach (int value in samples)
+            CreateNativeScratch();
+            var definitions = new Signal[signals.Count];
+            var descriptions = new IntPtr[signals.Count];
+            frame = new int[signals.Count];
+            IntPtr dataName = Marshal.StringToHGlobalAnsi(nativeRecordPath + ".dat");
+            try
             {
-                int sample = GetFormat212Value(value) & 0xfff;
-                if (pending212Sample is not int first)
+                for (int channel = 0; channel < signals.Count; channel++)
                 {
-                    pending212Sample = sample;
-                    continue;
+                    Signal signal = signals[channel];
+                    string description = string.IsNullOrWhiteSpace(signal.Description)
+                        ? FormattableString.Invariant($"Channel {channel + 1}")
+                        : signal.Description;
+                    descriptions[channel] = Marshal.StringToHGlobalAnsi(description);
+                    definitions[channel] = signal.WithNativeOutputNames(dataName, descriptions[channel]);
                 }
-
-                frameBytes[byteCount++] = (byte)(first & 0xff);
-                frameBytes[byteCount++] = (byte)((first >> 8) | ((sample >> 8) << 4));
-                frameBytes[byteCount++] = (byte)(sample & 0xff);
-                pending212Sample = null;
+                // osigfopen copies the descriptors and their strings into native-owned storage.
+                PInvoke.OpenManagedSignalOutput(this, definitions);
             }
-            return byteCount;
+            finally
+            {
+                Marshal.FreeHGlobal(dataName);
+                foreach (IntPtr description in descriptions)
+                    Marshal.FreeHGlobal(description);
+            }
         }
 
-        private static int GetFormat212Value(int sample)
+        private void CreateNativeScratch()
         {
-            return sample == Sample.InvalidSampleAduValue ? Format212MissingSample : sample;
+            string name = $"wfdb_{Guid.NewGuid():N}";
+            string targetDirectory = Path.GetDirectoryName(dataPath);
+            string systemTemp = Path.GetTempPath();
+            if (TryCreateNativeScratch(targetDirectory, name, relative: false) ||
+                TryCreateNativeScratch(systemTemp, name, relative: false) ||
+                TryCreateNativeScratch(Environment.CurrentDirectory, name, relative: true))
+                return;
+
+            throw new IOException("WFDB needs a writable staging path for naming its native output files.");
         }
 
-        internal void Save(IReadOnlyList<Signal> signals, double samplingFrequency)
+        private bool TryCreateNativeScratch(string directory, string name, bool relative)
+        {
+            string path = Path.Combine(directory, name);
+            string nativePath = Path.Combine(relative ? name : path, "record").Replace(Path.DirectorySeparatorChar, '/');
+            // WFDB checks record names before opening a header and limits the signal file name plus description.
+            if (nativePath.Length + ".dat".Length + Signal.MaxDescriptionLength > 200)
+                return false;
+            foreach (char character in nativePath)
+            {
+                if (!char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-' or '~' or '/') &&
+                    !(OperatingSystem.IsWindows() && character == ':'))
+                    return false;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(path);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+            scratchDirectory = path;
+            nativeRecordPath = nativePath;
+            return true;
+        }
+
+        private void EnsureNativeOutputIsOpen()
+        {
+            if (!ReferenceEquals(this, PInvoke.ManagedSignalOutput))
+                throw new InvalidOperationException("The native WFDB output session was closed before the record was saved.");
+        }
+
+        internal void Save(double samplingFrequency)
+        {
+            lock (PInvoke.SignalOutputLock)
+                SaveCore(samplingFrequency);
+        }
+
+        private void SaveCore(double samplingFrequency)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (frameCount == 0)
@@ -164,32 +204,19 @@ namespace WfdbCsharpWrapper
             bool dataPublished = false;
             try
             {
-                if (pending212Sample is int last)
-                {
-                    Span<byte> trailingBytes = stackalloc byte[2];
-                    BinaryPrimitives.WriteUInt16LittleEndian(trailingBytes, (ushort)last);
-                    data.Write(trailingBytes);
-                }
-                data.Dispose();
-                using (var header = new StreamWriter(new FileStream(stagedHeaderPath, FileMode.CreateNew, FileAccess.Write), Encoding.ASCII))
-                {
-                    header.NewLine = "\r\n";
-                    header.WriteLine(FormattableString.Invariant($"{recordName} {initialValues.Length} {samplingFrequency:R} {frameCount}"));
-                    for (int channel = 0; channel < initialValues.Length; channel++)
-                    {
-                        var signal = signals[channel];
-                        string gain = FormattableString.Invariant($"{signal.Gain.Value:R}");
-                        if (signal.Baseline != signal.AdcZero)
-                            gain += FormattableString.Invariant($"({signal.Baseline})");
-                        if (!string.IsNullOrEmpty(signal.Units))
-                            gain += "/" + signal.Units;
-                        string description = string.IsNullOrWhiteSpace(signal.Description)
-                            ? FormattableString.Invariant($"Channel {channel + 1}")
-                            : signal.Description;
-                        header.WriteLine(FormattableString.Invariant(
-                            $"{recordName}.dat {(int)signal.Format} {gain} {signal.AdcResolution} {signal.AdcZero} {initialValues[channel]} {checksums[channel]} 0 {description}"));
-                    }
-                }
+                EnsureNativeOutputIsOpen();
+                string nativeHeaderPath = Path.Combine(scratchDirectory, "record.hea");
+                if (!string.Equals(Path.GetFullPath(nativeRecordPath + ".hea"), nativeHeaderPath,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    throw new IOException("The working directory changed while WFDB used a relative staging path.");
+                if (PInvoke.NewHeaderNative(nativeRecordPath) != 0)
+                    throw NativeWriteError("creating the signal header");
+                if (PInvoke.CloseManagedSignalOutput(this) != 0)
+                    throw NativeWriteError("closing the output files");
+
+                StageHeader(nativeHeaderPath, samplingFrequency);
+                File.Move(Path.Combine(scratchDirectory, "record.dat"), stagedDataPath);
+                DeleteNativeScratch();
 
                 File.Move(stagedDataPath, dataPath);
                 dataPublished = true;
@@ -211,17 +238,66 @@ namespace WfdbCsharpWrapper
             }
         }
 
+        private void StageHeader(string nativeHeaderPath, double samplingFrequency)
+        {
+            string[] lines = File.ReadAllLines(nativeHeaderPath, Encoding.ASCII);
+            if (lines.Length != frame.Length + 1)
+                throw new IOException("WFDB returned an unexpected output header.");
+
+            string[] fields = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 4 || fields[0] != nativeRecordPath)
+                throw new IOException("WFDB returned an unexpected record line.");
+
+            // Use the requested output frequency without changing the native input conversion state.
+            // Counts, checksums, and signal metadata come from newheader.
+            lines[0] = FormattableString.Invariant($"{recordName} {fields[1]} {samplingFrequency:R} {fields[3]}");
+            string nativeFilePrefix = nativeRecordPath + ".dat ";
+            for (int channel = 1; channel < lines.Length; channel++)
+            {
+                if (!lines[channel].StartsWith(nativeFilePrefix, StringComparison.Ordinal))
+                    throw new IOException("WFDB returned an unexpected signal file name.");
+                lines[channel] = Path.GetFileName(dataPath) + " " + lines[channel][nativeFilePrefix.Length..];
+            }
+
+            using var header = new StreamWriter(new FileStream(stagedHeaderPath, FileMode.CreateNew, FileAccess.Write), Encoding.ASCII);
+            header.NewLine = "\r\n";
+            foreach (string line in lines)
+                header.WriteLine(line);
+        }
+
+        private static IOException NativeWriteError(string operation)
+        {
+            return new IOException($"WFDB failed while {operation}. {Wfdb.LastErrorMessage}");
+        }
+
+        private void DeleteNativeScratch()
+        {
+            if (scratchDirectory == null)
+                return;
+            File.Delete(Path.Combine(scratchDirectory, "record.hea"));
+            File.Delete(Path.Combine(scratchDirectory, "record.dat"));
+            Directory.Delete(scratchDirectory);
+            scratchDirectory = null;
+        }
+
         /// <summary>Releases the writer and removes any staged files.</summary>
         public void Dispose()
+        {
+            lock (PInvoke.SignalOutputLock)
+                DisposeCore();
+        }
+
+        private void DisposeCore()
         {
             if (disposed)
                 return;
             disposed = true;
-            if (data == null)
+            if (scratchDirectory == null && frame == null)
                 return;
             try
             {
-                data.Dispose();
+                PInvoke.CloseManagedSignalOutput(this);
+                DeleteNativeScratch();
             }
             finally
             {
