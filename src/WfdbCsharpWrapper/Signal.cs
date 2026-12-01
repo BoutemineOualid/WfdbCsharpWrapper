@@ -718,7 +718,15 @@ namespace WfdbCsharpWrapper
             definition.NumberOfSamples = 0;
             definition.CheckSum = 0;
             if (definition.AdcResolution == 0)
-                definition.AdcResolution = 16;
+                definition.AdcResolution = definition.Format == SignalStorageFormat.Sf212Bit ? 12 : 16;
+            return definition;
+        }
+
+        internal Signal WithNativeOutputNames(IntPtr dataFileName, IntPtr channelDescription)
+        {
+            var definition = this;
+            definition.fileName = dataFileName;
+            definition.description = channelDescription;
             return definition;
         }
 

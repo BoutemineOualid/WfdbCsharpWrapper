@@ -33,6 +33,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace WfdbCsharpWrapper
@@ -40,6 +41,9 @@ namespace WfdbCsharpWrapper
     public class PInvoke
     {
         internal const string WfdbPath = "wfdb";
+        internal static readonly object SignalOutputLock = new();
+        internal static SignalFileWriter ManagedSignalOutput { get; private set; }
+        private static bool rawSignalOutputOpen;
 
         // WFDB retains a pushed-back annotation's auxiliary pointer until it reads or closes the stream.
         private static readonly List<(int Annotator, byte[] Buffer)> pushedBackBuffers = new();
@@ -203,7 +207,9 @@ namespace WfdbCsharpWrapper
         public static extern int newcal(string file);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "newheader")]
-        public static extern int newheader(string record);
+        internal static extern int NewHeaderNative(string record);
+
+        public static int newheader(string record) => UseRawSignalOutput(() => NewHeaderNative(record));
 
 
 
@@ -212,10 +218,32 @@ namespace WfdbCsharpWrapper
         public static extern void oannclose(int an);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "osigfopen")]
-        public static extern int osigfopen([In] Signal[] siarray, int nsig);
+        private static extern int OpenSignalOutputNative([In] Signal[] siarray, int nsig);
+
+        public static int osigfopen(Signal[] siarray, int nsig)
+        {
+            lock (SignalOutputLock)
+            {
+                EnsureRawSignalOutputAvailable();
+                int status = OpenSignalOutputNative(siarray, nsig);
+                rawSignalOutputOpen = status > 0;
+                return status;
+            }
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "osigopen")]
-        public static extern int osigopen(string record, [In, Out] Signal[] siarray, int nsig);
+        private static extern int OpenSignalOutputFromHeaderNative(string record, [In, Out] Signal[] siarray, int nsig);
+
+        public static int osigopen(string record, Signal[] siarray, int nsig)
+        {
+            lock (SignalOutputLock)
+            {
+                EnsureRawSignalOutputAvailable();
+                int status = OpenSignalOutputFromHeaderNative(record, siarray, nsig);
+                rawSignalOutputOpen = status > 0 || (rawSignalOutputOpen && record.StartsWith("+", StringComparison.Ordinal));
+                return status;
+            }
+        }
 
 
 
@@ -241,8 +269,63 @@ namespace WfdbCsharpWrapper
         public static extern int putinfo(string info);
 
         /// <summary>Writes one frame from a buffer sized for the sum of the open output signals' samples per frame.</summary>
+        public static int putvec(int[] vector)
+        {
+            lock (SignalOutputLock)
+            {
+                EnsureRawSignalOutputAvailable();
+                return PutVectorNative(vector);
+            }
+        }
+
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "putvec")]
-        public static extern int putvec([In] int[] vector);
+        internal static extern int PutVectorNative([In] int[] vector);
+
+        internal static void EnsureManagedSignalOutputAvailable()
+        {
+            if (ManagedSignalOutput != null || rawSignalOutputOpen)
+                throw new InvalidOperationException("Close the active WFDB signal output before opening another.");
+        }
+
+        internal static void OpenManagedSignalOutput(SignalFileWriter owner, Signal[] signals)
+        {
+            int status = OpenSignalOutputNative(signals, signals.Length);
+            if (status == signals.Length)
+            {
+                ManagedSignalOutput = owner;
+                return;
+            }
+
+            string error = Wfdb.LastErrorMessage;
+            OpenSignalOutputNative(null, 0);
+            throw new IOException(error);
+        }
+
+        internal static int CloseManagedSignalOutput(SignalFileWriter owner)
+        {
+            if (!ReferenceEquals(owner, ManagedSignalOutput))
+                return 0;
+
+            ManagedSignalOutput = null;
+            return OpenSignalOutputNative(null, 0);
+        }
+
+        private static void EnsureRawSignalOutputAvailable()
+        {
+            if (ManagedSignalOutput != null)
+                throw new InvalidOperationException("A Record owns the native WFDB signal output.");
+        }
+
+        private static int UseRawSignalOutput(Func<int> operation)
+        {
+            lock (SignalOutputLock)
+            {
+                EnsureRawSignalOutputAvailable();
+                int status = operation();
+                rawSignalOutputOpen |= status == 0;
+                return status;
+            }
+        }
 
 
 
@@ -281,7 +364,10 @@ namespace WfdbCsharpWrapper
         public static extern void setgvmode(int mode);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setheader")]
-        public static extern int setheader(string record, [In, Out] Signal[] siarray, int nsig);
+        private static extern int SetHeaderNative(string record, [In, Out] Signal[] siarray, int nsig);
+
+        public static int setheader(string record, Signal[] siarray, int nsig)
+            => UseRawSignalOutput(() => SetHeaderNative(record, siarray, nsig));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setibsize")]
         public static extern int setibsize(int size);
@@ -290,7 +376,10 @@ namespace WfdbCsharpWrapper
         public static extern void setifreq(double f);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setmsheader")]
-        public static extern int setmsheader(string record, [In, Out] string[] snarray, int nsegments);
+        private static extern int SetMultiSegmentHeaderNative(string record, [In, Out] string[] snarray, int nsegments);
+
+        public static int setmsheader(string record, string[] snarray, int nsegments)
+            => UseRawSignalOutput(() => SetMultiSegmentHeaderNative(record, snarray, nsegments));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setobsize")]
         public static extern int setobsize(int size);
@@ -492,8 +581,13 @@ namespace WfdbCsharpWrapper
 
         public static void wfdbquit()
         {
-            WfdbQuitNative();
-            ResetAnnotationStreams();
+            lock (SignalOutputLock)
+            {
+                WfdbQuitNative();
+                ManagedSignalOutput = null;
+                rawSignalOutputOpen = false;
+                ResetAnnotationStreams();
+            }
         }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbsetiskew")]
