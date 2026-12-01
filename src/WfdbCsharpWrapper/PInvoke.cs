@@ -33,6 +33,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 
@@ -151,8 +152,31 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getspf")]
         public static extern int getspf();
 
+        /// <summary>Reads one sample per open input signal into a buffer with room for all input signals.</summary>
+        public static int getvec(Sample[] vec)
+        {
+            ArgumentNullException.ThrowIfNull(vec);
+            return ReadSampleVector(vec, new int[vec.Length]);
+        }
+
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getvec")]
-        public static extern int getvec([In, Out]Sample[] vec);
+        internal static extern int GetVectorNative([Out] int[] vector);
+
+        internal static int ReadSampleVector(Sample[] samples, int[] digitalValues)
+        {
+            int count = GetVectorNative(digitalValues);
+            if (count > 0)
+            {
+                for (int channel = 0; channel < samples.Length; channel++)
+                {
+                    // A variable-layout segment can return fewer physical signals than it maps into the vector.
+                    if (channel >= count && findsig(channel.ToString(CultureInfo.InvariantCulture)) != channel)
+                        break;
+                    samples[channel] = new Sample(digitalValues[channel], channel);
+                }
+            }
+            return count;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getwfdb")]
         public static extern IntPtr getwfdb();

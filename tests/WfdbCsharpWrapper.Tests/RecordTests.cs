@@ -30,6 +30,7 @@
  * _______________________________________________________________________________
  */
 using System;
+using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using Assert = NUnit.Framework.Legacy.ClassicAssert;
@@ -222,6 +223,77 @@ namespace WfdbCsharpWrapper.Test
         [Test]
         public void GetSamplesTest()
         {
+        }
+
+        [Test]
+        public void EqualDigitalSamplesKeepTheirOwnChannelAndCalibration()
+        {
+            string recordPath = CreateOutputPath();
+            File.WriteAllText(recordPath + ".hea",
+                "trial 2 100 3\ntrial.dat 16 10 16 0 40 88 0 Left\ntrial.dat 16 20 16 0 40 92 0 Right\n");
+            File.WriteAllBytes(recordPath + ".dat", [40, 0, 40, 0, 8, 0, 12, 0, 40, 0, 40, 0]);
+
+            using var record = new Record(recordPath);
+            record.Open();
+            var firstFrame = record.GetSamples(1).Single();
+            Assert.AreEqual(0, firstFrame[0].SignalNumber);
+            Assert.AreEqual(1, firstFrame[1].SignalNumber);
+            Assert.AreEqual(4.0, firstFrame[0].ToPhys());
+            Assert.AreEqual(2.0, firstFrame[1].ToPhys());
+            Assert.AreEqual(firstFrame[0], firstFrame[1]);
+
+            var followingFrame = record.GetSamples(1).Single();
+            Assert.AreEqual(8, followingFrame[0].Adu);
+            Assert.AreEqual(12, followingFrame[1].Adu);
+            var left = record[0].ReadNext((Time)2);
+            var right = record[1].ReadNext((Time)2);
+            Assert.AreEqual(0, left.SignalNumber);
+            Assert.AreEqual(1, right.SignalNumber);
+            Assert.AreEqual(4.0, left.ToPhys());
+            Assert.AreEqual(2.0, right.ToPhys());
+
+            var convertedLeft = Sample.ToSample(record[0], 4.0);
+            var convertedRight = Sample.ToSample(record[1], 2.0);
+            Assert.AreEqual(40, convertedLeft.Adu);
+            Assert.AreEqual(40, convertedRight.Adu);
+            Assert.AreEqual(0, convertedLeft.SignalNumber);
+            Assert.AreEqual(1, convertedRight.SignalNumber);
+
+            var copy = firstFrame[0];
+            copy.Dispose();
+            Assert.AreEqual(-1, copy.SignalNumber);
+            Assert.AreEqual(-1, new Sample(40).SignalNumber);
+            Assert.AreEqual(0, firstFrame[0].SignalNumber);
+            Assert.AreEqual(1, firstFrame[1].SignalNumber);
+            Assert.AreEqual(4.0, firstFrame[0].ToPhys());
+            Assert.AreEqual(2.0, firstFrame[1].ToPhys());
+        }
+
+        [Test]
+        public void ReadSamplesPreservesVirtualChannelsInAVariableLayoutRecord()
+        {
+            string recordPath = CreateOutputPath();
+            string directory = Path.GetDirectoryName(recordPath);
+            File.WriteAllText(recordPath + ".hea", "trial/2 2 100 2\nlayout 0\nsegment 2\n");
+            File.WriteAllText(Path.Combine(directory, "layout.hea"),
+                "layout 2 100 0\n~ 0 10 16 0 0 0 0 Left\n~ 0 20 16 0 0 0 0 Right\n");
+            File.WriteAllText(Path.Combine(directory, "segment.hea"), "segment 1 100 2\nsegment.dat 16 20 16 0 40 48 0 Right\n");
+            File.WriteAllBytes(Path.Combine(directory, "segment.dat"), [40, 0, 8, 0]);
+
+            try
+            {
+                Assert.AreEqual(2, PInvoke.isigopen(recordPath, new Signal[2], 2));
+                var samples = new Sample[2];
+                Assert.AreEqual(1, PInvoke.getvec(samples));
+                Assert.AreEqual(Sample.InvalidSampleAduValue, samples[0].Adu);
+                Assert.AreEqual(40, samples[1].Adu);
+                Assert.AreEqual(0, samples[0].SignalNumber);
+                Assert.AreEqual(1, samples[1].SignalNumber);
+            }
+            finally
+            {
+                Wfdb.Quit();
+            }
         }
 
         [Test]

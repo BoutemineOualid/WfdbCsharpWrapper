@@ -163,13 +163,17 @@ namespace WfdbCsharpWrapper.Test
         {
             var signals = new Signal[2];
             PInvoke.isigopen("data/100s", signals, 2);
-            var samples = new Sample[2];
+            var samples = new Sample[] { default, default, new Sample(777) };
             var ret = PInvoke.getvec(samples);
             Assert.AreEqual(2, ret);
 
             // Verifying data
             Assert.AreEqual(signals[0].InitValue, samples[0]);
             Assert.AreEqual(signals[1].InitValue, samples[1]);
+            Assert.AreEqual(0, samples[0].SignalNumber);
+            Assert.AreEqual(1, samples[1].SignalNumber);
+            Assert.AreEqual(777, samples[2].Adu);
+            Assert.AreEqual(-1, samples[2].SignalNumber);
         }
 
         [Test]

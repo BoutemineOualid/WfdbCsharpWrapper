@@ -440,20 +440,17 @@ namespace WfdbCsharpWrapper
         public Sample ReadNext()
         {
             this.Seek(this.CurrentTime);
-            // A row contains n columns where n is the number of available signals in the record holding the provided signal.
-            var row = new Sample[this.Record.signals.Count];
-            // Read the current row
-            var ret = PInvoke.getvec(row);
+            var digitalValues = new int[this.Record.signals.Count];
+            var ret = PInvoke.GetVectorNative(digitalValues);
             if (ret == -1) // EoF
                 throw new InvalidOperationException("Failure : EOF reached");
             if (ret == -3)
                 throw new NotSupportedException("Unexpected physical end of file.");
             if (ret == -4)
                 throw new NotSupportedException("Checksum error.");
-            // now save a reference
-            row[this.Number].SignalNumber = this.Number;
+            int channel = this.Number;
             RegisterSignalTime(this, this.CurrentTime + 1);
-            return row[this.Number];
+            return new Sample(digitalValues[channel], channel);
         }
 
         /// <summary>
