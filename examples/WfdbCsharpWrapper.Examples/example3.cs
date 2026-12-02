@@ -31,6 +31,7 @@
  * _______________________________________________________________________________
  */
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace WfdbCsharpWrapper.Examples
@@ -41,20 +42,59 @@ namespace WfdbCsharpWrapper.Examples
         {
             if (args.Length > 0)
             {
-                switch (args[0])
+                try
                 {
-                    case "example8": return Example8.Run(args[1..]);
-                    case "exputvec": return ExPutVec.Run(args[1..]);
-                    case "exputann": return ExPutAnn.Run(args[1..]);
-                    default:
-                        Console.Error.WriteLine("Use example8, exputvec, or exputann to run a writing example.");
-                        return 1;
+                    string[] parameters = args[1..];
+                    return args[0] switch
+                    {
+                        "example1" => Example1.Run(parameters),
+                        "example2" => Example2.Run(parameters),
+                        "example3" => Run(parameters),
+                        "example4" => Example4.Run(parameters),
+                        "example5" => Example5.Run(parameters),
+                        "example6" => Example6.Run(parameters),
+                        "example7" => Example7.Run(parameters),
+                        "example8" => Example8.Run(parameters),
+                        "example9" => Example9.Run(parameters),
+                        "example10" => Example10.Run(parameters),
+                        "exputvec" => ExPutVec.Run(parameters),
+                        "exputann" => ExPutAnn.Run(parameters),
+                        _ => ExampleIo.Usage("<example1 … example10 | exputvec | exputann> [arguments]")
+                    };
+                }
+                catch (Exception error) when (error is ArgumentException or IOException or
+                    InvalidOperationException or FormatException or OverflowException or DllNotFoundException)
+                {
+                    Console.Error.WriteLine(error.Message);
+                    return 2;
+                }
+                finally
+                {
+                    ExampleIo.Close();
                 }
             }
 
             UsingPInvoke();
             UsingWrapperClasses();
             Console.ReadLine();
+            return 0;
+        }
+
+        private static int Run(string[] args)
+        {
+            if (args.Length != 2)
+                return ExampleIo.Usage("example3 <annotator> <record>");
+
+            Frequency.GetFrequency(args[1]);
+            ExampleIo.OpenAnnotations(args[1], new Annotator { Name = args[0], Stat = Stat.Read });
+            foreach (var annotation in ExampleIo.ReadAnnotations())
+            {
+                var timestamp = (Time)(-(int)annotation.Time);
+                string auxiliaryText = annotation.Aux?.Split('\0', 2)[0];
+                Console.WriteLine($"{timestamp} ({(int)annotation.Time}) {annotation.Type} " +
+                    $"{unchecked((sbyte)(byte)annotation.SubType)} {annotation.ChannelNumber} " +
+                    $"{unchecked((sbyte)annotation.AnnotatorNumber)} {auxiliaryText}");
+            }
             return 0;
         }
 
