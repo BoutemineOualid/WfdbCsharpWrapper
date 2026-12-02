@@ -41,3 +41,5 @@ dotnet test WfdbCsharpWrapper.sln --settings devops/tests.runsettings
 ```
 
 From an IDE, open `WfdbCsharpWrapper.sln` and run the test project with the test output directory as its working directory. The build copies the fixtures there. Run WFDB tests serially because the native library shares process state.
+
+The GitHub Actions run summary shows results by platform. The run's Artifacts section contains the TRX files with individual test results and failure details.

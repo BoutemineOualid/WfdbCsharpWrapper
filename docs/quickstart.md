@@ -108,6 +108,40 @@ Call `source.CreateOutput("capture")` on an open input record to reuse its chann
 
 An input record can stay open while you write a different record. Interleave the calls on one thread or serialize them within the process. WFDB allows one active signal output session, and calling `Wfdb.Quit()` closes it along with the input session. Save or dispose the output before disposing an open input `Record`. After saving, you can close the source and open the destination to read its samples. [WFDB signal formats](https://wfdb.io/spec/signal-files.html) · [WFDB header specification](https://wfdb.io/spec/header-files.html)
 
+## Run the WFDB Programmer's Guide examples
+
+The example project has commands for all ten numbered examples in the WFDB Programmer's Guide. The ports follow the C programs in the WFDB 10.7.0 source bundle. [Upstream examples](https://physionet.org/physiotools/wpg/wpg_toc.htm) · [WFDB 10.7.0 source](https://physionet.org/content/wfdb/10.7.0/)
+
+Make the native WFDB library available to the application. Run these commands from the repository root after copying `100s.hea`, `100s.dat`, and `100s.atr` from `examples/WfdbCsharpWrapper.Examples/data/` to the root. The annotation commands then write beside the copy. Pass record paths without extensions.
+
+```sh
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example1 100s atr filtered
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example2 100s
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example3 atr 100s
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example4 atr 100s
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example5 100s
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example6 100s dif
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example7 100s fir 0 0.1 0.5 0.5
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example8 capture
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example9 atr 100s N
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- example10 100s
+```
+
+| Example | Result |
+| --- | --- |
+| 1 | Writes beat annotations to `100s.filtered` with their type set to normal. |
+| 2 | Translates the MIT-format `atr` annotations into `100s.aha` through native WFDB. |
+| 3 | Prints annotations with times, types, and auxiliary text. |
+| 4 | Prints an R-R interval histogram with a bin for intervals of at least three seconds. |
+| 5 | Prints the channel numbers, file names, calibration, storage formats, and sample counts. |
+| 6 | Writes up to 1,000 frames of differences in format 8. The first difference uses a zero previous sample. |
+| 7 | Writes a format 16 FIR-filtered record. Omitting the coefficients applies a single coefficient of 1. |
+| 8 | Creates a format 16 record from generated samples. |
+| 9 | Prints the baseline-subtracted average around beats of the selected annotation type. |
+| 10 | Runs the upstream example QRS detector and writes `100s.qrs`. |
+
+Examples 2 and 10 use fixed output annotator names. Running either again replaces its output annotation file.
+
 ## Run the writing examples
 
 Run from the repository root with the native library available to the example application. Pass record paths without extensions. The following commands create `capture`, copy up to ten frames to `capture_copy`, and write `capture_copy.notes`. Choose a new annotator name to preserve an existing annotation file.
