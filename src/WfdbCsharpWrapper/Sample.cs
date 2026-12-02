@@ -200,7 +200,7 @@ namespace WfdbCsharpWrapper
             int channel = signal.Number;
             for (int i = 0; i < numberOfSamples; i++)
             {
-                int ret = PInvoke.GetVectorNative(digitalValues);
+                int ret = PInvoke.ReadVector(digitalValues);
                 if (ret == -1) // end of data
                     yield break;
                 else if (ret == -3)

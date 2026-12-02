@@ -365,7 +365,10 @@ namespace WfdbCsharpWrapper
             {
                 long position = Math.Abs((long)(int)t);
                 // tnextvec scans for the next nonmissing value and can land on packed padding.
-                if (position >= end || position > int.MaxValue || PInvoke.isigsettime(position) < 0)
+                bool alreadyAtPosition = PInvoke.getifreq() != PInvoke.sampfreq(null) &&
+                    PInvoke.PackedVectorPosition == position;
+                if (position >= end || position > int.MaxValue ||
+                    (!alreadyAtPosition && PInvoke.isigsettime(position) < 0))
                     throw new InvalidOperationException("EOF reached or improper seek.");
 
                 channel.CurrentTime = (int)position;
@@ -394,7 +397,7 @@ namespace WfdbCsharpWrapper
         {
             this.Seek(t);
             var digitalValues = new int[this.Record.signals.Count];
-            var ret = PInvoke.GetVectorNative(digitalValues);
+            var ret = PInvoke.ReadVector(digitalValues);
             if (ret == -1) // EoF
                 throw new InvalidOperationException("Failure : EOF reached");
             if (ret == -3)
@@ -551,6 +554,8 @@ namespace WfdbCsharpWrapper
             var signals = new List<Signal>(opened);
             for (int index = 0; index < opened; index++)
                 signals.Add(new Signal { native = nativeSignals[index], channel = new InputChannel(record, index) });
+            if (signals.Exists(signal => signal.Format is SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit))
+                PInvoke.TrackPackedInput();
             return signals;
         }
 

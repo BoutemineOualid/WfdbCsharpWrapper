@@ -38,7 +38,9 @@ finally
 
 `Sample.Adu` is the digital sample value in A/D units. The annotation time is a sample index from the start of the record. For `100s`, divide the index by 360.0 to get elapsed seconds.
 
-When reading formats 310 or 311 without resampling, `Signal.ReadToEnd()` stops at the end declared in the header. `Signal.ReadNext(count)` requires the full count to fit before that boundary.
+For formats 310 and 311, `Record.GetSamples()` and `Signal.ReadToEnd()` stop at the end declared in the header in both resolution modes. Resampled reads stop at the last source-sample timestamp, since a later interpolation could use a packed padding value. `Signal.ReadNext(count)` requires the full count to fit before that boundary.
+
+Call `Record.Seek()` before continuing sequential vector reads if you change resolution partway through a packed record, change an active resampling frequency, or switch from reading raw frames to reading resampled vectors. WFDB's native position does not expose the buffered vector or interpolation position for those transitions.
 
 The example closes the signal session before opening annotations because WFDB maintains shared state in the process. See the [interop notes](interop.md) for lifecycle details.
 

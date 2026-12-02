@@ -583,6 +583,99 @@ namespace WfdbCsharpWrapper.Test
             Assert.That(input.GetSamples(10).Select(frame => frame[0].Adu), Is.EqualTo(expected.Take(frameCount)));
         }
 
+        [TestCase(SignalStorageFormat.Sf310Bit)]
+        [TestCase(SignalStorageFormat.Sf311Bit)]
+        public void PackedHighResolutionVectorsStopAfterTheLastDeclaredSample(SignalStorageFormat format)
+        {
+            string path = CreateOutputPath();
+            int[] packed = [1, 2, 3, Sample.InvalidSampleAduValue, 5];
+            int[] expected = packed.SelectMany(sample => new[] { sample, sample }).ToArray();
+            using (var output = Record.Create(path, 125))
+            {
+                output.AddSignal(format);
+                output.AddSignal(new Signal { Format = SignalStorageFormat.Sf16Bit, SamplesPerFrame = 2, Group = 1 });
+                foreach (int sample in packed)
+                    output.WriteFrame([sample, 10, 20]);
+                output.Save();
+            }
+            // A trailing frame in the second group lets native WFDB return the packed group's padding.
+            using (var stream = File.Open(path + "_1.dat", FileMode.Append))
+                stream.Write([10, 0, 20, 0]);
+
+            Wfdb.SetGVMode(GVMode.HighRes);
+            try
+            {
+                using var input = new Record(path);
+                input.Open();
+                Assert.That(input.GetSamples(3).Select(vector => vector[0].Adu), Is.EqualTo(expected.Take(3)));
+                Assert.That(PInvoke.getvec(new Sample[2]), Is.EqualTo(2));
+                Assert.That(input.GetSamples(20).Select(vector => vector[0].Adu), Is.EqualTo(expected.Skip(4)));
+                Assert.That(input.GetSamples(1), Is.Empty);
+
+                input.Seek(7);
+                Assert.That(input.GetSamples(2).Select(vector => vector[0].Adu), Is.EqualTo(expected.Skip(7).Take(2)));
+                Assert.That(input.GetSamples(20).Single()[0].Adu, Is.EqualTo(expected[^1]));
+                Assert.That(input.GetSamples(1), Is.Empty);
+
+                input.Seek(1);
+                Assert.That(input.GetFrames(1).Single()[0], Is.EqualTo(packed[1]));
+                Assert.That(input.GetSamples(20).Select(vector => vector[0].Adu),
+                    Is.EqualTo(expected.Skip(1).Take(1).Concat(expected.Skip(4))));
+                Assert.That(input.GetSamples(1), Is.Empty);
+            }
+            finally
+            {
+                Wfdb.SetGVMode(GVMode.LowRes);
+            }
+        }
+
+        [TestCase(SignalStorageFormat.Sf310Bit, 250, 9)]
+        [TestCase(SignalStorageFormat.Sf311Bit, 250, 9)]
+        [TestCase(SignalStorageFormat.Sf310Bit, 62.5, 3)]
+        [TestCase(SignalStorageFormat.Sf311Bit, 62.5, 3)]
+        public void ResampledPackedVectorsStopBeforeInterpolatingPadding(
+            SignalStorageFormat format, double frequency, int expectedCount)
+        {
+            string path = CreateOutputPath();
+            using (var output = Record.Create(path, 125))
+            {
+                output.AddSignal(format);
+                foreach (int sample in new[] { 10, 20, 30, 40, 50 })
+                    output.WriteFrame([sample]);
+                output.Save();
+            }
+
+            using var input = new Record(path);
+            input.Open();
+            Assert.That(PInvoke.SetInputFrequency(frequency), Is.Zero);
+            var native = new Sample[1];
+            var expected = new int[expectedCount];
+            for (int index = 0; index < expectedCount; index++)
+            {
+                Assert.That(PInvoke.getvec(native), Is.EqualTo(1));
+                expected[index] = native[0].Adu;
+            }
+            if (frequency > 125)
+            {
+                Assert.That(PInvoke.getvec(native), Is.EqualTo(1));
+                Assert.That(expected[^1], Is.EqualTo(50));
+            }
+
+            input.Seek(0);
+            Assert.That(input.GetSamples(1).Single()[0].Adu, Is.EqualTo(expected[0]));
+            Assert.That(input.GetSamples(20).Select(vector => vector[0].Adu), Is.EqualTo(expected.Skip(1)));
+            Assert.That(input.GetSamples(1), Is.Empty);
+
+            input.Seek(expectedCount - 1);
+            Assert.That(input.GetSamples(20).Single()[0].Adu, Is.EqualTo(50));
+            Assert.That(input.GetSamples(1), Is.Empty);
+
+            input.Seek(0);
+            var signal = input[0];
+            Assert.That(signal.ReadToEnd().Select(sample => sample.Adu), Is.EqualTo(expected));
+            Assert.That(signal.IsEof, Is.True);
+        }
+
         [Test]
         public void WriteAndCopyFramesWithDifferentSamplesPerChannel()
         {

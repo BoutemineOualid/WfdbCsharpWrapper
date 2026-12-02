@@ -272,7 +272,13 @@ namespace WfdbCsharpWrapper
         public List<Sample[]> GetSamples(int numberOfSamples)
         {
             EnsureInput();
-            numberOfSamples = LimitPackedRead(numberOfSamples, wholeFrames: false);
+            if (numberOfSamples > 0 && GetPackedLastVectorTime() is double last)
+            {
+                bool resampling = PInvoke.getifreq() != PInvoke.sampfreq(null);
+                double position = PInvoke.GetPackedVectorPosition(resampling)
+                    ?? throw new InvalidOperationException("Seek before reading vectors after changing the native input position or mode.");
+                numberOfSamples = (int)Math.Min(numberOfSamples, Math.Max(0, Math.Floor(Math.BitIncrement(last - position)) + 1));
+            }
             return new List<Sample[]>(Sample.GetSamples(numberOfSamples, this.signals.Count));
         }
 
@@ -286,7 +292,7 @@ namespace WfdbCsharpWrapper
             ArgumentOutOfRangeException.ThrowIfNegative(numberOfFrames);
 
             int width = GetFrameWidth(signals);
-            numberOfFrames = LimitPackedRead(numberOfFrames, wholeFrames: true);
+            numberOfFrames = LimitPackedFrames(numberOfFrames);
             var frames = new List<int[]>();
             while (frames.Count < numberOfFrames)
             {
@@ -301,15 +307,12 @@ namespace WfdbCsharpWrapper
             return frames;
         }
 
-        private int LimitPackedRead(int requested, bool wholeFrames)
+        private int LimitPackedFrames(int requested)
         {
-            if (requested <= 0 || GetPackedEndPosition() is not long end)
+            if (requested <= 0 || PInvoke.getifreq() != PInvoke.sampfreq(null) || GetPackedSourceLength() is not long end)
                 return requested;
 
             int samplesPerFrame = PInvoke.getspf();
-            if (!wholeFrames && samplesPerFrame != 1)
-                return requested;
-
             long position = (long)PInvoke.GetNativeTime("i").Value;
             return position >= 0
                 ? (int)Math.Min(requested, Math.Max(0, (end - position) / samplesPerFrame))
@@ -318,12 +321,28 @@ namespace WfdbCsharpWrapper
 
         internal long? GetPackedEndPosition()
         {
-            if (!signals.Exists(signal => signal.Format is SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit) ||
-                PInvoke.getifreq() != PInvoke.sampfreq(null))
+            return GetPackedLastVectorTime() is double last ? checked((long)Math.Floor(Math.BitIncrement(last)) + 1) : null;
+        }
+
+        private double? GetPackedLastVectorTime()
+        {
+            if (GetPackedSourceLength() is not long samples)
                 return null;
 
-            // WFDB can decode packed-block padding as a zero sample beyond the declared end.
-            // Its end position uses the current getvec units, including high-resolution mode.
+            double frequency = PInvoke.sampfreq(null);
+            if (frequency <= 0)
+                return null;
+
+            // Returning a vector past the final input timestamp can interpolate using packed padding.
+            return (samples - 1) * (PInvoke.getifreq() / frequency);
+        }
+
+        private long? GetPackedSourceLength()
+        {
+            if (!signals.Exists(signal => signal.Format is SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit))
+                return null;
+
+            // WFDB reports the declared end in native vector units, including high-resolution mode.
             long end = (long)PInvoke.GetNativeTime("e").Value;
             return end > 0 ? end : null;
         }

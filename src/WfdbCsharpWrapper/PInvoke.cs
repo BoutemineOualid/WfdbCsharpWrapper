@@ -45,6 +45,8 @@ namespace WfdbCsharpWrapper
         internal static readonly object SignalOutputLock = new();
         internal static SignalFileWriter ManagedSignalOutput { get; private set; }
         internal static object InputSession { get; private set; } = new();
+        internal static double? PackedVectorPosition { get; private set; }
+        private static bool trackPackedInput;
         private static bool rawSignalOutputOpen;
 
         // WFDB retains a pushed-back annotation's auxiliary pointer until it reads or closes the stream.
@@ -142,9 +144,24 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getcfreq")]
         public static extern double getcfreq();
 
-        /// <summary>Reads one frame into a buffer sized for the sum of the open input signals' samples per frame.</summary>
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getframe")]
-        public static extern int getframe([Out] int[] vector);
+        private static extern int GetFrameNative([Out] int[] vector);
+
+        /// <summary>Reads one frame into a buffer sized for the sum of the open input signals' samples per frame.</summary>
+        public static int getframe(int[] vector)
+        {
+            if (!trackPackedInput)
+                return GetFrameNative(vector);
+
+            bool resampling = getifreq() != sampfreq(null);
+            bool declaredFrame = !resampling && GetNativeTime("i").Value < GetNativeTime("e").Value;
+            int status = GetFrameNative(vector);
+            if (resampling)
+                PackedVectorPosition = null;
+            else if (declaredFrame && status > 0)
+                PackedVectorPosition += getspf();
+            return status;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getifreq")]
         public static extern double getifreq();
@@ -163,11 +180,19 @@ namespace WfdbCsharpWrapper
         }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "getvec")]
-        internal static extern int GetVectorNative([Out] int[] vector);
+        private static extern int GetVectorNative([Out] int[] vector);
+
+        internal static int ReadVector(int[] vector)
+        {
+            int status = GetVectorNative(vector);
+            if (status > 0)
+                PackedVectorPosition += 1;
+            return status;
+        }
 
         internal static int ReadSampleVector(Sample[] samples, int[] digitalValues)
         {
-            int count = GetVectorNative(digitalValues);
+            int count = ReadVector(digitalValues);
             if (count > 0)
             {
                 for (int channel = 0; channel < samples.Length; channel++)
@@ -214,7 +239,13 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isgsettime")]
         private static extern int SeekSignalGroupNative(int group, CLong t);
 
-        public static int isgsettime(int sgroup, long t) => SeekSignalGroupNative(sgroup, ToNativeLong(t));
+        public static int isgsettime(int sgroup, long t)
+        {
+            int status = SeekSignalGroupNative(sgroup, ToNativeLong(t));
+            if (sgroup == 0)
+                TrackPackedSeek(t, status);
+            return status;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isigopen")]
         private static extern int OpenInputSignalsNative(string record, [In, Out] NativeSignal[] siarray, int nsig);
@@ -229,8 +260,27 @@ namespace WfdbCsharpWrapper
 
         internal static int OpenInputSignals(string record, NativeSignal[] signals, int count)
         {
-            InputSession = new();
+            ResetInputSession();
             return OpenInputSignalsNative(record, signals, count);
+        }
+
+        private static void ResetInputSession()
+        {
+            InputSession = new();
+            trackPackedInput = false;
+            PackedVectorPosition = null;
+        }
+
+        internal static void TrackPackedInput()
+        {
+            trackPackedInput = true;
+            PackedVectorPosition = 0;
+        }
+
+        private static void TrackPackedSeek(long time, int status)
+        {
+            if (trackPackedInput)
+                PackedVectorPosition = status >= 0 ? Math.Abs((double)time) : null;
         }
 
         private static NativeSignal[] ToNativeSignals(Signal[] signals)
@@ -256,7 +306,12 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isigsettime")]
         private static extern int SeekSignalsNative(CLong t);
 
-        public static int isigsettime(long t) => SeekSignalsNative(ToNativeLong(t));
+        public static int isigsettime(long t)
+        {
+            int status = SeekSignalsNative(ToNativeLong(t));
+            TrackPackedSeek(t, status);
+            return status;
+        }
 
 
 
@@ -407,7 +462,13 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "sample")]
         private static extern int ReadSampleNative(int signal, CLong t);
 
-        public static int sample(int s, long t) => ReadSampleNative(s, ToNativeLong(t));
+        public static int sample(int s, long t)
+        {
+            int result = ReadSampleNative(s, ToNativeLong(t));
+            if (trackPackedInput)
+                PackedVectorPosition = null;
+            return result;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "sample_valid")]
         public static extern int sample_valid();
@@ -434,7 +495,15 @@ namespace WfdbCsharpWrapper
         public static extern int setecgstr(int code, string str);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setgvmode")]
-        public static extern void setgvmode(int mode);
+        private static extern void SetVectorModeNative(int mode);
+
+        public static void setgvmode(int mode)
+        {
+            int previousWidth = trackPackedInput ? getspf() : 1;
+            SetVectorModeNative(mode);
+            if (trackPackedInput && getspf() != previousWidth && PackedVectorPosition != 0)
+                PackedVectorPosition = null;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setheader")]
         private static extern int SetHeaderNative(string record, [In] NativeSignal[] siarray, int nsig);
@@ -447,9 +516,38 @@ namespace WfdbCsharpWrapper
 
         public static void setifreq(double f) => SetInputFrequency(f);
 
-        /// <summary>Sets the input sampling frequency and returns WFDB's status code.</summary>
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setifreq")]
-        public static extern int SetInputFrequency(double frequency);
+        private static extern int SetInputFrequencyNative(double frequency);
+
+        /// <summary>Sets the input sampling frequency and returns WFDB's status code.</summary>
+        public static int SetInputFrequency(double frequency)
+        {
+            if (!trackPackedInput)
+                return SetInputFrequencyNative(frequency);
+
+            double rawFrequency = sampfreq(null);
+            double? sourcePosition = getifreq() == rawFrequency
+                ? GetPackedVectorPosition(false)
+                : null;
+            int status = SetInputFrequencyNative(frequency);
+            double newFrequency = getifreq();
+            if (newFrequency == rawFrequency)
+            {
+                // WFDB prefetches two values even when asked for the native frequency.
+                PackedVectorPosition = status == 0 ? sourcePosition + 2 : null;
+            }
+            else
+                PackedVectorPosition = sourcePosition * (newFrequency / rawFrequency);
+            return status;
+        }
+
+        internal static double? GetPackedVectorPosition(bool resampling)
+        {
+            // Native "i" is exact only when one vector is returned per frame and there is no read-ahead.
+            if (!resampling && getspf() == 1)
+                return (long)GetNativeTime("i").Value;
+            return PackedVectorPosition;
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setmsheader")]
         private static extern int SetMultiSegmentHeaderNative(string record, [In, Out] string[] snarray, int nsegments);
@@ -499,7 +597,12 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "tnextvec")]
         private static extern CLong NextValidSampleNative(int signal, CLong t);
 
-        public static int tnextvec(int s, long t) => checked((int)NextValidSampleNative(s, ToNativeLong(t)).Value);
+        public static int tnextvec(int s, long t)
+        {
+            int status = checked((int)NextValidSampleNative(s, ToNativeLong(t)).Value);
+            TrackPackedSeek(status, status);
+            return status;
+        }
 
 
 
@@ -664,7 +767,7 @@ namespace WfdbCsharpWrapper
         public static int wfdbinit(string record, Annotator[] aiarray, int nann, Signal[] siarray, int nsig)
         {
             var native = ToNativeSignals(siarray);
-            InputSession = new();
+            ResetInputSession();
             int status = WfdbInitNative(record, aiarray, nann, native, nsig);
             CopyOpenedSignals(siarray, native, nsig, status);
             ResetReplacedAnnotationStreams(record);
@@ -692,7 +795,7 @@ namespace WfdbCsharpWrapper
         {
             lock (SignalOutputLock)
             {
-                InputSession = new();
+                ResetInputSession();
                 WfdbQuitNative();
                 ManagedSignalOutput = null;
                 rawSignalOutputOpen = false;
