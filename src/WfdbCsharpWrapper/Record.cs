@@ -303,20 +303,29 @@ namespace WfdbCsharpWrapper
 
         private int LimitPackedRead(int requested, bool wholeFrames)
         {
-            if (requested <= 0 || !signals.Exists(signal => signal.Format is SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit) ||
-                PInvoke.getifreq() != PInvoke.sampfreq(null))
+            if (requested <= 0 || GetPackedEndPosition() is not long end)
                 return requested;
 
             int samplesPerFrame = PInvoke.getspf();
             if (!wholeFrames && samplesPerFrame != 1)
                 return requested;
 
-            // WFDB can decode packed-block padding as a zero sample beyond the declared end.
-            long end = (long)PInvoke.GetNativeTime("e").Value;
             long position = (long)PInvoke.GetNativeTime("i").Value;
-            return end > 0 && position >= 0
+            return position >= 0
                 ? (int)Math.Min(requested, Math.Max(0, (end - position) / samplesPerFrame))
                 : requested;
+        }
+
+        internal long? GetPackedEndPosition()
+        {
+            if (!signals.Exists(signal => signal.Format is SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit) ||
+                PInvoke.getifreq() != PInvoke.sampfreq(null))
+                return null;
+
+            // WFDB can decode packed-block padding as a zero sample beyond the declared end.
+            // Its end position uses the current getvec units, including high-resolution mode.
+            long end = (long)PInvoke.GetNativeTime("e").Value;
+            return end > 0 ? end : null;
         }
 
         internal static int GetFrameWidth(IReadOnlyList<Signal> signals)

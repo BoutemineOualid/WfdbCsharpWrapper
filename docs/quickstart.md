@@ -38,6 +38,8 @@ finally
 
 `Sample.Adu` is the digital sample value in A/D units. The annotation time is a sample index from the start of the record. For `100s`, divide the index by 360.0 to get elapsed seconds.
 
+When reading formats 310 or 311 without resampling, `Signal.ReadToEnd()` stops at the end declared in the header. `Signal.ReadNext(count)` requires the full count to fit before that boundary.
+
 The example closes the signal session before opening annotations because WFDB maintains shared state in the process. See the [interop notes](interop.md) for lifecycle details.
 
 ## Write annotations
