@@ -181,7 +181,7 @@ namespace WfdbCsharpWrapper
             }
             outputFiles = files;
 
-            var definitions = new Signal[signals.Count];
+            var definitions = new NativeSignal[signals.Count];
             var descriptions = new IntPtr[signals.Count];
             var dataNames = new IntPtr[groupCount];
             frame = new int[frameWidth];

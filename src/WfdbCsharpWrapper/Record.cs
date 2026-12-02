@@ -354,7 +354,8 @@ namespace WfdbCsharpWrapper
             }
             else
             {
-                Signal.RegisterSignalsTime(t);
+                foreach (var signal in signals)
+                    signal.SetCurrentTime(t);
             }
         }
 
@@ -382,7 +383,7 @@ namespace WfdbCsharpWrapper
             {
                 try
                 {
-                    this.signals = new List<Signal>(Signal.GetSignals(this));
+                    this.signals = Signal.GetSignals(this);
                     
                     // Loading the info string
                     this.Info = string.Empty;

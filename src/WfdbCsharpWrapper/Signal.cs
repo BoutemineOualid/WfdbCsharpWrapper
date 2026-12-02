@@ -42,12 +42,20 @@ namespace WfdbCsharpWrapper
     /// <summary>
     /// Holds the name and global attributes of a given signal.
     /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
     public struct Signal : IComparable<Signal>, IEquatable<Signal>, IEnumerable<Sample>, IDisposable
     {
-        #region Fields, any modification will affect the behaviour of the runtime marshaller.
-        private IntPtr fileName;
+        private NativeSignal native;
+        private InputChannel channel;
 
+        private sealed class InputChannel(Record record, int number)
+        {
+            internal Record Record { get; set; } = record;
+            internal int Number { get; } = number;
+            internal object Session { get; } = PInvoke.InputSession;
+            internal Time CurrentTime { get; set; }
+        }
+
+        #region Signal metadata
         /// <summary>
         /// Name of the file in which samples of the associated signal are stored.
         /// <remarks>
@@ -61,11 +69,9 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public String FileName
         {
-            get { return Marshal.PtrToStringAnsi(fileName); }
-            set { fileName = Marshal.StringToHGlobalAnsi(value); }
+            get { return Marshal.PtrToStringAnsi(native.FileName); }
+            set { native.FileName = Marshal.StringToHGlobalAnsi(value); }
         }
-
-        private IntPtr description;
 
         /// <summary>
         /// Signal's description text.
@@ -73,13 +79,11 @@ namespace WfdbCsharpWrapper
         /// This is a string without embedded newlines (e.g., ‘ECG lead V1’ or ‘trans-thoracic impedance’). 
         /// The length of the description string is restricted to a maximum of <see cref="MaxDescriptionLength"/> characters,
         /// not including the null.
-        /// This field is used internally by the wrapper implementation to fetch the current signal's <see cref="Number"/>. If two or more signals share the same description, 
-        /// the first signal in the record gets returned whenever the description string is provided.
         /// </remarks>
         /// </summary>
         public string Description
         {
-            get { return Marshal.PtrToStringAnsi(description); }
+            get { return Marshal.PtrToStringAnsi(native.Description); }
             set
             {
                 if (value != null && value.Length > MaxDescriptionLength)
@@ -87,11 +91,9 @@ namespace WfdbCsharpWrapper
                                                               "The length of description should not exceed {0} characters.",
                                                               MaxDescriptionLength));
 
-                description = Marshal.StringToHGlobalAnsi(value);
+                native.Description = Marshal.StringToHGlobalAnsi(value);
             }
         }
-
-        private IntPtr units;
 
         /// <summary>
         /// Specifies the physical units of the signal; if null, the units are assumed to
@@ -103,7 +105,7 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public string Units
         {
-            get { return Marshal.PtrToStringAnsi(units); }
+            get { return Marshal.PtrToStringAnsi(native.Units); }
             set
             {
                 if (value != null && value.Length > MaxUnitsLength)
@@ -112,11 +114,10 @@ namespace WfdbCsharpWrapper
                                                               "The length of units should not exceed {0} characters.",
                                                               MaxUnitsLength));
 
-                units = Marshal.StringToHGlobalAnsi(value);
+                native.Units = Marshal.StringToHGlobalAnsi(value);
             }
         }
 
-        private double gain;
         /// <summary>
         /// The number of analog-to-digital converter units (adus) per physical unit (<see cref="Units"/>)
         /// relative to the original analog signal; for an ECG, this is roughly
@@ -126,21 +127,19 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public Gain Gain
         {
-            get { return gain; }
-            set { gain = value; }
+            get { return native.Gain; }
+            set { native.Gain = value; }
         }
 
-        private int initValue;
         /// <summary>
         /// The initial value of the associated signal (i.e., the value of sample number 0).
         /// </summary>
         public Sample InitValue
         {
-            get { return initValue; }
-            set { initValue = value; }
+            get { return native.InitialValue; }
+            set { native.InitialValue = value; }
         }
 
-        private int group;
         /// <summary>
         /// The signal group number. All signals in a given group are stored in the same file.
         /// If there are two or more signals in a group, the file is called a multiplexed signal
@@ -150,11 +149,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public Group Group
         {
-            get { return group; }
-            set { group = value; }
+            get { return native.Group; }
+            set { native.Group = value; }
         }
 
-        private SignalStorageFormat format;
         /// <summary>
         /// The signal storage format. 
         /// <remarks>
@@ -168,11 +166,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public SignalStorageFormat Format
         {
-            get { return format; }
-            set { format = value; }
+            get { return native.Format; }
+            set { native.Format = value; }
         }
 
-        private int samplesPerFrame;
         /// <summary>
         /// The number of samples per frame. This is 1, for all except oversampled signals
         /// in multi-frequency records, for which spf may be any positive integer.
@@ -184,11 +181,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public int SamplesPerFrame
         {
-            get { return samplesPerFrame; }
-            set { samplesPerFrame = value; }
+            get { return native.SamplesPerFrame; }
+            set { native.SamplesPerFrame = value; }
         }
 
-        private int blockSize;
         /// <summary>
         /// The block size, in bytes.
         /// <remarks>
@@ -200,11 +196,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public int BlockSize
         {
-            get { return blockSize; }
-            set { blockSize = value; }
+            get { return native.BlockSize; }
+            set { native.BlockSize = value; }
         }
 
-        private int adcResoluation;
         /// <summary>
         /// The ADC resolution in bits.
         /// <remarks>
@@ -214,11 +209,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public int AdcResolution
         {
-            get { return adcResoluation; }
-            set { adcResoluation = value; }
+            get { return native.AdcResolution; }
+            set { native.AdcResolution = value; }
         }
 
-        private int adcZero;
         /// <summary>
         /// The ADC output given an input that falls exactly at the center of the ADC
         /// range (normally 0 VDC).
@@ -230,11 +224,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public int AdcZero
         {
-            get { return adcZero; }
-            set { adcZero = value; }
+            get { return native.AdcZero; }
+            set { native.AdcZero = value; }
         }
 
-        private int baseLine;
         /// <summary>
         /// The value of ADC output that would map to 0 physical units input.
         /// <remarks>
@@ -249,11 +242,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public int Baseline
         {
-            get { return baseLine; }
-            set { baseLine = value; }
+            get { return native.Baseline; }
+            set { native.Baseline = value; }
         }
 
-        private CLong numberOfSamples;
         /// <summary>
         /// The number of samples in the signal. (Exception: in multi-frequency records,
         /// NumberOfSamples is the number of samples divided by SamplesPerFrame, see above, i.e., the number of
@@ -267,11 +259,10 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public int NumberOfSamples
         {
-            get { return checked((int)numberOfSamples.Value); }
-            set { numberOfSamples = new CLong(value); }
+            get { return checked((int)native.NumberOfSamples.Value); }
+            set { native.NumberOfSamples = new CLong(value); }
         }
 
-        private int checkSum;
         /// <summary>
         /// A 16-bit checksum of all samples. This field is not usually accessed by application
         /// programs; newheader records checksums calculated by <see cref="PInvoke.putvec"/> when it creates a
@@ -281,8 +272,8 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public int CheckSum
         {
-            get { return checkSum; }
-            set { checkSum = value; }
+            get { return native.CheckSum; }
+            set { native.CheckSum = value; }
         }
 
         #endregion
@@ -292,12 +283,12 @@ namespace WfdbCsharpWrapper
         /// Gets the signal number.
         /// </summary>
         /// <remarks>
-        /// The current wrapper implementation uses the signal's description to recover the underlying number since it's the only available method to find it (<see cref="PInvoke.findsig"/>).
-        /// This implies that the property getter would potentially fail in case two or more signals share the same description.
+        /// Signals opened by the managed record API keep their zero-based channel index.
+        /// Descriptors returned by low-level calls can resolve their number through the current native session.
         /// </remarks>
         public int Number
         {
-            get { return fileName == IntPtr.Zero ? -1 : PInvoke.findsig(this.Description); }
+            get { return channel?.Number ?? (native.FileName == IntPtr.Zero ? -1 : PInvoke.findsig(Description)); }
         }
 
         /// <summary>
@@ -305,7 +296,7 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public Record Record
         {
-            get { return GetRecord(this); }
+            get { return channel?.Record; }
         }
 
         /// <summary>
@@ -322,7 +313,7 @@ namespace WfdbCsharpWrapper
         /// </summary>
         public Time CurrentTime
         {
-            get { return fileName == IntPtr.Zero ? Time.Zero : GetCurrentTime(this); }
+            get { return channel?.CurrentTime ?? Time.Zero; }
         }
 
         #endregion
@@ -377,7 +368,7 @@ namespace WfdbCsharpWrapper
                 if (position >= end || position > int.MaxValue || PInvoke.isigsettime(position) < 0)
                     throw new InvalidOperationException("EOF reached or improper seek.");
 
-                RegisterSignalTime(this, (int)position);
+                channel.CurrentTime = (int)position;
                 return;
             }
 
@@ -385,13 +376,13 @@ namespace WfdbCsharpWrapper
             if (ret == -1)
                 throw new InvalidOperationException("EOF reached or improper seek.");
 
-            RegisterSignalTime(this, t);
+            channel.CurrentTime = t;
         }
 
-        private void EnsureReadable()
+        internal void EnsureReadable()
         {
-            if (fileName == IntPtr.Zero)
-                throw new InvalidOperationException("Open a completed record before reading its signals.");
+            if (channel?.Record is null || !ReferenceEquals(channel.Session, PInvoke.InputSession))
+                throw new InvalidOperationException("Open the record before reading its signals.");
         }
 
         /// <summary>
@@ -411,7 +402,7 @@ namespace WfdbCsharpWrapper
             if (ret == -4)
                 throw new NotSupportedException("Checksum error.");
             int channel = this.Number;
-            RegisterSignalTime(this, this.CurrentTime + 1);
+            this.channel.CurrentTime += 1;
             return new Sample(digitalValues[channel], channel);
         }
 
@@ -452,7 +443,7 @@ namespace WfdbCsharpWrapper
                 throw new ArgumentOutOfRangeException("count", "The number of remaining samples is less than the specified number");
             }
 
-            RegisterSignalTime(this, this.CurrentTime + count);
+            channel.CurrentTime += count;
             return samples;
         }
 
@@ -493,7 +484,7 @@ namespace WfdbCsharpWrapper
                 throw new ArgumentOutOfRangeException("count", "the number of remaining samples is less than the specified number");
             }
             
-            RegisterSignalTime(this, this.CurrentTime + count);
+            channel.CurrentTime += count;
             return samples;
         }
 
@@ -534,25 +525,10 @@ namespace WfdbCsharpWrapper
         /// <returns>A list containing the signals of the specified record.</returns>
         public static IEnumerable<Signal> GetSignals(string record)
         {
-            var signalsCount = GetSignalsCount(record);
-            if (signalsCount == -1)// no input file
-                throw new ArgumentNullException("record", "The specified input file does not exist.");
-            else if (signalsCount == -2)
-                throw new ArgumentException("Invalid header file.", "record");
-            else
-            {
-                var signals = new Signal[signalsCount];
-                PInvoke.isigopen(record, signals, signals.Length);
-
-                var objRecord = new Record(record);
-                foreach (var signal in signals)
-                {
-                    objRecord.signals.Add(signal);
-                    if (!RecordCache.ContainsKey(signal))
-                        RecordCache.Add(signal, objRecord);
-                }
-                return new List<Signal>(signals);
-            }
+            var owner = new Record(record);
+            var signals = GetSignals(owner);
+            owner.signals.AddRange(signals);
+            return signals;
         }
 
         /// <summary>
@@ -560,27 +536,22 @@ namespace WfdbCsharpWrapper
         /// </summary>
         /// <param name="record">Record to be read.</param>
         /// <returns>List of available signals in the specified record.</returns>
-        internal static IEnumerable<Signal> GetSignals(Record record)
+        internal static List<Signal> GetSignals(Record record)
         {
-            var signalsCount = GetSignalsCount(record);
-            if (signalsCount == -1)// no input file
-                throw new ArgumentNullException("record", "The specified input file does not exist");
-            else if (signalsCount == -2)
-                throw new ArgumentException("Invalid header file.", "record");
-            else
-            {
-                var signals = new Signal[signalsCount];
-                PInvoke.isigopen(record, signals, signals.Length);
+            // Managed reads allocate buffers for the channels owned by one record.
+            if (record.Name?.StartsWith("+", StringComparison.Ordinal) == true)
+                throw new ArgumentException("Use PInvoke.isigopen to append input signals.", nameof(record));
 
-                foreach (var signal in signals)
-                {
-                    if (!RecordCache.ContainsKey(signal))
-                        RecordCache.Add(signal, record);
-                }
+            int signalCount = GetSignalsCount(record);
+            var nativeSignals = new NativeSignal[signalCount];
+            int opened = PInvoke.OpenInputSignals(record, nativeSignals, nativeSignals.Length);
+            if (opened < 0)
+                throw new IOException(Wfdb.LastErrorMessage);
 
-                return new List<Signal>(signals);
-            }
-
+            var signals = new List<Signal>(opened);
+            for (int index = 0; index < opened; index++)
+                signals.Add(new Signal { native = nativeSignals[index], channel = new InputChannel(record, index) });
+            return signals;
         }
 
         /// <summary>
@@ -602,70 +573,10 @@ namespace WfdbCsharpWrapper
             return signalsCount;
         }
 
-        internal static Dictionary<Signal, Record> RecordCache = new Dictionary<Signal, Record>();
-        /// <summary>
-        /// Returns the record associated with the specified signal. For internal use only.
-        /// </summary>
-        /// <param name="signal">Signal's reference.</param>
-        /// <returns>The record instance associated with the specified signal.</returns>
-        internal static Record GetRecord(Signal signal)
+        internal void SetCurrentTime(Time time)
         {
-            if (RecordCache.ContainsKey(signal))
-                return RecordCache[signal];
-            return null;
+            channel.CurrentTime = time;
         }
-
-        private static Dictionary<Signal, Time>  SignalCurrentTime = new Dictionary<Signal, Time>();
-        /// <summary>
-        /// Returns the current pointer's position for the specified signal.
-        /// </summary>
-        /// <param name="signal"></param>
-        /// <returns></returns>
-        private static Time GetCurrentTime(Signal signal)
-        {
-            if (SignalCurrentTime.ContainsKey(signal))
-                return SignalCurrentTime[signal];
-            else
-            {
-                RegisterSignalTime(signal, Time.Zero);
-                return Time.Zero;
-            }
-        }
-
-        private static void RegisterSignalTime(Signal signal, Time time)
-        {
-            if (SignalCurrentTime.ContainsKey(signal))
-            {
-                SignalCurrentTime[signal] = time;
-            }
-            else
-            {
-                SignalCurrentTime.Add(signal, time);
-            }
-        }
-
-        internal static void RegisterSignalsTime(Time time)
-        {
-            var signals = new List<Signal>();
-            foreach (var signal in SignalCurrentTime)
-            {
-                signals.Add(signal.Key);
-            }
-
-            SignalCurrentTime.Clear();
-
-            foreach (var signal in signals)
-            {
-                RegisterSignalTime(signal, time);
-            }
-        }
-
-        private static void UnregisterSignalTime(Signal signal)
-        {
-            if (SignalCurrentTime.ContainsKey(signal))
-                SignalCurrentTime.Remove(signal);
-        }
-
 
         #endregion
 
@@ -686,18 +597,21 @@ namespace WfdbCsharpWrapper
         {
             unchecked
             {
-                int result = fileName.GetHashCode();
-                result = (result * 397) ^ description.GetHashCode();
-                result = (result * 397) ^ samplesPerFrame;
-                result = (result * 397) ^ numberOfSamples.GetHashCode();
+                int result = native.FileName.GetHashCode();
+                result = (result * 397) ^ native.Description.GetHashCode();
+                result = (result * 397) ^ native.SamplesPerFrame;
+                result = (result * 397) ^ native.NumberOfSamples.GetHashCode();
                 return result;
             }
         }
 
         public void Dispose()
         {
-            RecordCache.Remove(this);
-            UnregisterSignalTime(this);
+            if (channel != null)
+            {
+                channel.Record = null;
+                channel.CurrentTime = Time.Zero;
+            }
         }
 
         public override string ToString()
@@ -708,7 +622,7 @@ namespace WfdbCsharpWrapper
 
         public bool Equals(Signal other)
         {
-            return other.fileName.Equals(fileName) && other.description.Equals(description) && other.samplesPerFrame == samplesPerFrame && other.numberOfSamples.Equals(numberOfSamples);
+            return other.native.FileName.Equals(native.FileName) && other.native.Description.Equals(native.Description) && other.native.SamplesPerFrame == native.SamplesPerFrame && other.native.NumberOfSamples.Equals(native.NumberOfSamples);
         }
 
         IEnumerator IEnumerable.GetEnumerator()
@@ -727,7 +641,8 @@ namespace WfdbCsharpWrapper
         {
             var definition = this;
             // Output channels describe the layout without pointing to a native input stream.
-            definition.fileName = IntPtr.Zero;
+            definition.native.FileName = IntPtr.Zero;
+            definition.channel = null;
             definition.SamplesPerFrame = Math.Max(1, definition.SamplesPerFrame);
             definition.BlockSize = 0;
             definition.InitValue = 0;
@@ -738,11 +653,15 @@ namespace WfdbCsharpWrapper
             return definition;
         }
 
-        internal Signal WithNativeOutputNames(IntPtr dataFileName, IntPtr channelDescription)
+        internal NativeSignal ToNative() => native;
+
+        internal static Signal FromNative(NativeSignal info) => new Signal { native = info };
+
+        internal NativeSignal WithNativeOutputNames(IntPtr dataFileName, IntPtr channelDescription)
         {
-            var definition = this;
-            definition.fileName = dataFileName;
-            definition.description = channelDescription;
+            var definition = native;
+            definition.FileName = dataFileName;
+            definition.Description = channelDescription;
             return definition;
         }
 
@@ -788,5 +707,25 @@ namespace WfdbCsharpWrapper
 
         #endregion
 
+    }
+
+    // The field order and sizes match WFDB_Siginfo. Only this type crosses the ABI.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeSignal
+    {
+        internal IntPtr FileName;
+        internal IntPtr Description;
+        internal IntPtr Units;
+        internal double Gain;
+        internal int InitialValue;
+        internal int Group;
+        internal SignalStorageFormat Format;
+        internal int SamplesPerFrame;
+        internal int BlockSize;
+        internal int AdcResolution;
+        internal int AdcZero;
+        internal int Baseline;
+        internal CLong NumberOfSamples;
+        internal int CheckSum;
     }
 }
