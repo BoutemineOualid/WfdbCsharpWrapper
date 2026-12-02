@@ -68,7 +68,7 @@ WFDB interprets leading `Note` annotations at sample zero with subtype zero as f
 
 ## Write digital signals
 
-Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and frame rate. The writer supports formats 16, 24, 32, 61, 80, 160, 212, 310, and 311. Each signal group has its own file and format.
+Use `Record.Create` to start a single-segment output record. Add and remove channels before the first frame, which freezes the layout and frame rate. The writer supports formats 8, 16, 24, 32, 61, 80, 160, 212, 310, and 311. Each signal group has its own file and format.
 
 ```csharp
 using WfdbCsharpWrapper;
@@ -87,6 +87,8 @@ Channels in the example share group 0. Call `AddSignal(SignalStorageFormat.Sf80B
 
 Set `Signal.SamplesPerFrame` before adding an oversampled channel. If channels 0 and 1 have two and one samples per frame, respectively, `WriteFrame([10, 11, 20])` writes the two samples for channel 0 followed by the one for channel 1. At a record frame rate of 125 Hz, those channels sample at 250 Hz and 125 Hz, respectively.
 
+Format 8 stores differences between successive samples on each channel. Each difference must be between −128 and +127, including differences between samples within a frame. Format 8 has no missing-sample marker. If a format 8 sample is missing or its difference is out of range, `WriteFrame()` rejects the entire frame and you can correct it and retry.
+
 | Formats | Digital value range | Stored missing value |
 | --- | --- | --- |
 | 80 | -127 through 127 | -128 |
@@ -96,7 +98,7 @@ Set `Signal.SamplesPerFrame` before adding an oversampled channel. If channels 0
 | 24 | -8388607 through 8388607 | -8388608 |
 | 32 | -2147483647 through 2147483647 | -2147483648 |
 
-Use `Sample.InvalidSampleAduValue` to write a missing sample in any format. WFDB reserves that API value (`-32768`) even for formats 24 and 32, whose on-disk missing markers differ. Values for offset-binary formats are expressed as signed ADUs.
+For the formats in the table, use `Sample.InvalidSampleAduValue` to write a missing sample. WFDB reserves that API value (`-32768`) even for formats 24 and 32, whose on-disk missing markers differ. Values for offset-binary formats are expressed as signed ADUs.
 
 Call `source.CreateOutput("capture")` on an open input record to reuse its channel metadata, signal groups, and frame rate. Pass a supported format explicitly to convert the encoding of every group. Use `source.GetFrames(count)` to read each channel’s full set of digital samples in the same order that `WriteFrame()` expects. For unresampled packed reads, `GetFrames()` uses the header's frame count so tail padding stays out of a copy. `GetSamples(count)` reads one value per channel through WFDB’s `getvec` API.
 

@@ -233,7 +233,8 @@ namespace WfdbCsharpWrapper
 
         /// <summary>Writes a frame with each channel's samples together, in channel order.</summary>
         /// <remarks>Use one producer per output record. The first frame freezes the layout and sampling frequency.
-        /// Use <see cref="Sample.InvalidSampleAduValue"/> for a missing sample.</remarks>
+        /// Use <see cref="Sample.InvalidSampleAduValue"/> for a missing sample in formats with a missing-sample marker.
+        /// Format 8 requires differences between successive samples on a channel to be between -128 and 127.</remarks>
         public void WriteFrame(ReadOnlySpan<int> samples)
         {
             GetOutput().WriteFrame(samples, signals);
