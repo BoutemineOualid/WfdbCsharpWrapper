@@ -39,7 +39,19 @@ jobs:
           dotnet-version: '10.0.x'
           architecture: ${{ matrix.architecture }}
       - run: dotnet build WfdbCsharpWrapper.sln
-      - run: dotnet test WfdbCsharpWrapper.sln --no-build --settings devops/tests.runsettings
+      - run: dotnet test WfdbCsharpWrapper.sln --no-build --settings devops/tests.runsettings --logger trx --results-directory artifacts/test-results
+      - name: Summarize test results
+        if: ${{ !cancelled() }}
+        env:
+          TEST_TARGET: ${{ matrix.runner }} (${{ matrix.architecture }})
+        run: python devops/summarize-tests.py artifacts/test-results
+      - name: Upload TRX reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: wfdb-test-results-${{ matrix.runner }}-${{ matrix.architecture }}-attempt-${{ github.run_attempt }}
+          path: artifacts/test-results/**/*.trx
+          if-no-files-found: warn
 
   package:
     needs: test
