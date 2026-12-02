@@ -1,6 +1,6 @@
 # WfdbCsharpWrapper
 
-WfdbCsharpWrapper is a handwritten C# interface to the native Waveform Database (WFDB) library. Use it to read waveform records, write digital samples in formats 16, 24, 32, 61, 80, 160, 212, 310, and 311, and read and write standard WFDB annotations from .NET. The library also exposes low-level C bindings through `PInvoke`.
+WfdbCsharpWrapper is a handwritten C# interface to the native Waveform Database (WFDB) library. Use it to read waveform records, write digital samples in formats 8, 16, 24, 32, 61, 80, 160, 212, 310, and 311, and read and write standard WFDB annotations from .NET. The library also exposes low-level C bindings through `PInvoke`.
 
 ## Build and test
 

@@ -70,6 +70,7 @@ namespace WfdbCsharpWrapper
         {
             return format switch
             {
+                SignalStorageFormat.Sf8Bit => (12, int.MinValue, int.MaxValue),
                 SignalStorageFormat.Sf80Bit => (8, sbyte.MinValue, sbyte.MaxValue),
                 SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit => (10, -512, 511),
                 SignalStorageFormat.Sf212Bit => (12, -2048, 2047),
@@ -102,14 +103,12 @@ namespace WfdbCsharpWrapper
             int offset = 0;
             foreach (var signal in signals)
             {
-                var (_, minimum, maximum) = GetFormatInfo(signal.Format);
                 int end = offset + signal.SamplesPerFrame;
-                for (; offset < end; offset++)
-                {
-                    int sample = samples[offset];
-                    if (sample != Sample.InvalidSampleAduValue && (sample < minimum || sample > maximum))
-                        throw new ArgumentOutOfRangeException(nameof(samples), $"Sample {offset} is outside the range for format {(int)signal.Format}.");
-                }
+                if (signal.Format == SignalStorageFormat.Sf8Bit)
+                    ValidateFormat8Samples(samples, offset, end);
+                else if (signal.Format != SignalStorageFormat.Sf32Bit)
+                    ValidateAmplitudeSamples(samples, offset, end, signal.Format);
+                offset = end;
             }
 
             if (frame == null)
@@ -129,6 +128,36 @@ namespace WfdbCsharpWrapper
                 throw;
             }
             frameCount++;
+        }
+
+        private void ValidateFormat8Samples(ReadOnlySpan<int> samples, int start, int end)
+        {
+            // The first sample initializes the channel. Later frames continue from the last
+            // sample of that channel in the previous successfully written frame.
+            int previous = frame == null ? samples[start] : frame[end - 1];
+            for (int index = start; index < end; index++)
+            {
+                int sample = samples[index];
+                if (sample == Sample.InvalidSampleAduValue)
+                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample {index} is missing. Format 8 has no missing-sample marker.");
+
+                long difference = (long)sample - previous;
+                if (difference is < sbyte.MinValue or > sbyte.MaxValue)
+                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample {index} differs from the previous sample on its channel by {difference}. Format 8 allows differences from -128 to 127.");
+
+                previous = sample;
+            }
+        }
+
+        private static void ValidateAmplitudeSamples(ReadOnlySpan<int> samples, int start, int end, SignalStorageFormat format)
+        {
+            var (_, minimum, maximum) = GetFormatInfo(format);
+            for (int index = start; index < end; index++)
+            {
+                int sample = samples[index];
+                if (sample != Sample.InvalidSampleAduValue && (sample < minimum || sample > maximum))
+                    throw new ArgumentOutOfRangeException(nameof(samples), $"Sample {index} is outside the range for format {(int)format}.");
+            }
         }
 
         private void StartNativeOutput(IReadOnlyList<Signal> signals, int frameWidth)
