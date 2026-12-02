@@ -90,7 +90,8 @@ namespace WfdbCsharpWrapper.Examples
 
                 if (PInvoke.isigopen("data/100s", s, 2) < 1)
                     return;
-                PInvoke.setifreq(f);
+                if (PInvoke.SetInputFrequency(f) < 0)
+                    throw new InvalidOperationException(Wfdb.LastErrorMessage);
                 t0 = PInvoke.strtim("1");
                 PInvoke.isigsettime(t);
                 t1 = PInvoke.strtim("2");

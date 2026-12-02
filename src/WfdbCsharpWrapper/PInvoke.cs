@@ -93,7 +93,9 @@ namespace WfdbCsharpWrapper
 
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "datstr")]
-        public static extern IntPtr datstr(int t);
+        private static extern IntPtr FormatDateNative(CLong t);
+
+        public static IntPtr datstr(int t) => FormatDateNative(new CLong(t));
 
 
 
@@ -205,10 +207,14 @@ namespace WfdbCsharpWrapper
         }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "iannsettime")]
-        public static extern int iannsettime(int t);
+        private static extern int SeekAnnotationsNative(CLong t);
+
+        public static int iannsettime(int t) => SeekAnnotationsNative(new CLong(t));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isgsettime")]
-        public static extern int isgsettime(int sgroup, long t);
+        private static extern int SeekSignalGroupNative(int group, CLong t);
+
+        public static int isgsettime(int sgroup, long t) => SeekSignalGroupNative(sgroup, ToNativeLong(t));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isigopen")]
         private static extern int OpenInputSignalsNative(string record, [In, Out] NativeSignal[] siarray, int nsig);
@@ -248,13 +254,17 @@ namespace WfdbCsharpWrapper
         }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isigsettime")]
-        public static extern int isigsettime(long t);
+        private static extern int SeekSignalsNative(CLong t);
+
+        public static int isigsettime(long t) => SeekSignalsNative(ToNativeLong(t));
 
 
 
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mstimstr")]
-        public static extern IntPtr mstimstr(long t);
+        private static extern IntPtr FormatMillisecondsNative(CLong t);
+
+        public static IntPtr mstimstr(long t) => FormatMillisecondsNative(ToNativeLong(t));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "muvadu")]
         public static extern int muvadu(int s, int v);
@@ -395,7 +405,9 @@ namespace WfdbCsharpWrapper
         public static extern double sampfreq(string record);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "sample")]
-        public static extern int sample(int s, long t);
+        private static extern int ReadSampleNative(int signal, CLong t);
+
+        public static int sample(int s, long t) => ReadSampleNative(s, ToNativeLong(t));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "sample_valid")]
         public static extern int sample_valid();
@@ -433,8 +445,11 @@ namespace WfdbCsharpWrapper
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setibsize")]
         public static extern int setibsize(int size);
 
+        public static void setifreq(double f) => SetInputFrequency(f);
+
+        /// <summary>Sets the input sampling frequency and returns WFDB's status code.</summary>
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setifreq")]
-        public static extern void setifreq(double f);
+        public static extern int SetInputFrequency(double frequency);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setmsheader")]
         private static extern int SetMultiSegmentHeaderNative(string record, [In, Out] string[] snarray, int nsegments);
@@ -452,27 +467,39 @@ namespace WfdbCsharpWrapper
         public static extern void setwfdb(string str);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "strann")]
-        public static extern byte strann(string str);
+        private static extern int ParseAnnotationCodeNative(string str);
+
+        public static byte strann(string str) => unchecked((byte)ParseAnnotationCodeNative(str));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "strdat")]
-        public static extern int strdat(string str);
+        private static extern CLong ParseDateNative(string str);
+
+        public static int strdat(string str) => checked((int)ParseDateNative(str).Value);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "strecg")]
-        public static extern byte strecg(string code);
+        private static extern int ParseEcgCodeNative(string code);
+
+        public static byte strecg(string code) => unchecked((byte)ParseEcgCodeNative(code));
 
         public static int strtim(string str) => unchecked((int)GetNativeTime(str).Value);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "strtim")]
         internal static extern CLong GetNativeTime(string str);
 
+        private static CLong ToNativeLong(long value) => new(checked((nint)value));
+
 
 
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "timstr")]
-        public static extern IntPtr timstr(long t);
+        private static extern IntPtr FormatTimeNative(CLong t);
+
+        public static IntPtr timstr(long t) => FormatTimeNative(ToNativeLong(t));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "tnextvec")]
-        public static extern int tnextvec(int s, long t);
+        private static extern CLong NextValidSampleNative(int signal, CLong t);
+
+        public static int tnextvec(int s, long t) => checked((int)NextValidSampleNative(s, ToNativeLong(t)).Value);
 
 
 
@@ -561,31 +588,43 @@ namespace WfdbCsharpWrapper
 
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_ammap")]
-        public static extern byte wfdb_ammap(int c);
+        private static extern int MapAhaCodeNative(int c);
+
+        public static byte wfdb_ammap(int c) => unchecked((byte)MapAhaCodeNative(c));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_annpos")]
         public static extern int wfdb_annpos(int c);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_isann")]
-        public static extern bool wfdb_isann(int c);
+        private static extern int IsAnnotationCodeNative(int c);
+
+        public static bool wfdb_isann(int c) => IsAnnotationCodeNative(c) != 0;
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_isqrs")]
-        public static extern bool wfdb_isqrs(int c);
+        private static extern int IsQrsNative(int c);
+
+        public static bool wfdb_isqrs(int c) => IsQrsNative(c) != 0;
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_mamap")]
         public static extern int wfdb_mamap(int c, int s);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_map1")]
-        public static extern byte wfdb_map1(int c);
+        private static extern int Map1Native(int c);
+
+        public static byte wfdb_map1(int c) => unchecked((byte)Map1Native(c));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_map2")]
-        public static extern byte wfdb_map2(int c);
+        private static extern int Map2Native(int c);
+
+        public static byte wfdb_map2(int c) => unchecked((byte)Map2Native(c));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_setannpos")]
         public static extern int wfdb_setannpos(int c, int p);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_setisqrs")]
-        public static extern bool wfdb_setisqrs(int c, int isQrs);
+        private static extern int SetIsQrsNative(int c, int isQrs);
+
+        public static bool wfdb_setisqrs(int c, int isQrs) => SetIsQrsNative(c, isQrs) != 0;
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdb_setmap1")]
         public static extern int wfdb_setmap1(int c, int c2);
@@ -615,7 +654,9 @@ namespace WfdbCsharpWrapper
         public static extern int wfdbgetskew(int s);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbgetstart")]
-        public static extern int wfdbgetstart(int s);
+        private static extern CLong GetSignalStartNative(int signal);
+
+        public static int wfdbgetstart(int s) => checked((int)GetSignalStartNative(s).Value);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbinit")]
         private static extern int WfdbInitNative(string record, [In, Out] Annotator[] aiarray, int nann, [In, Out] NativeSignal[] siarray, int nsig);
@@ -637,7 +678,9 @@ namespace WfdbCsharpWrapper
         public static extern void wfdbmemerr(int exitOnError);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbputprolog")]
-        public static extern long wfdbputprolog(string prolog, long bytes, int s);
+        private static extern int WriteSignalPrologNative(string prolog, CLong bytes, int signal);
+
+        public static long wfdbputprolog(string prolog, long bytes, int s) => WriteSignalPrologNative(prolog, ToNativeLong(bytes), s);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbquiet")]
         public static extern void wfdbquiet();
@@ -664,7 +707,9 @@ namespace WfdbCsharpWrapper
         public static extern void wfdbsetskew(int s, int skew);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbsetstart")]
-        public static extern void wfdbsetstart(int s, long bytes);
+        private static extern void SetSignalStartNative(int signal, CLong bytes);
+
+        public static void wfdbsetstart(int s, long bytes) => SetSignalStartNative(s, ToNativeLong(bytes));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbverbose")]
         public static extern void wfdbverbose();
