@@ -29,6 +29,7 @@
  * please visit PhysioNet (http://www.physionet.org/).
  * _______________________________________________________________________________
  */
+using System;
 using System.Runtime.InteropServices;
 using NUnit.Framework;
 using Assert = NUnit.Framework.Legacy.ClassicAssert;
@@ -41,6 +42,65 @@ namespace WfdbCsharpWrapper.Test
     [TestFixture]
     public class PInvokeTests
     {
+        [Test]
+        public void SetInputFrequencyReturnsNativeStatus()
+        {
+            PInvoke.wfdbquit();
+            try
+            {
+                Assert.AreEqual(-1, PInvoke.SetInputFrequency(180));
+                Assert.AreEqual(2, PInvoke.isigopen("data/100s", null, 2));
+                Assert.AreEqual(0, PInvoke.SetInputFrequency(180));
+                Assert.AreEqual(180.0, PInvoke.getifreq());
+                Assert.AreEqual(-1, PInvoke.SetInputFrequency(0));
+                Assert.AreEqual(360.0, PInvoke.getifreq());
+            }
+            finally
+            {
+                PInvoke.wfdbquit();
+            }
+        }
+
+        [Test]
+        public void AnnotationSeekPreservesNegativeNativeTime()
+        {
+            PInvoke.wfdbquit();
+            try
+            {
+                var annotator = new Annotator { Name = "atr", Stat = Stat.Read };
+                Assert.AreEqual(0, PInvoke.annopen("data/100s", ref annotator, 1));
+                const int TimePosition = 100;
+                Assert.AreEqual(0, PInvoke.iannsettime(TimePosition));
+                var expected = new Annotation();
+                Assert.AreEqual(0, PInvoke.getann(0, ref expected));
+
+                Assert.AreEqual(0, PInvoke.iannsettime(-TimePosition));
+                var actual = new Annotation();
+                Assert.AreEqual(0, PInvoke.getann(0, ref actual));
+                Assert.AreEqual(expected.Time, actual.Time);
+                Assert.AreEqual(expected.Type, actual.Type);
+            }
+            finally
+            {
+                PInvoke.wfdbquit();
+            }
+        }
+
+        [Test]
+        public void LegacyTimeFormattingHonorsThePlatformCLongRange()
+        {
+            const long LargeTime = (long)int.MaxValue + 1;
+            PInvoke.wfdbquit();
+            if (OperatingSystem.IsWindows() || IntPtr.Size == 4)
+            {
+                Assert.Throws<OverflowException>(() => PInvoke.timstr(LargeTime));
+                return;
+            }
+
+            string formatted = Marshal.PtrToStringAnsi(PInvoke.timstr(LargeTime));
+            Assert.AreEqual("596523:14:08", formatted.Trim());
+        }
+
         [OneTimeTearDown]
         public void TestFixtureTearDown()
         {
