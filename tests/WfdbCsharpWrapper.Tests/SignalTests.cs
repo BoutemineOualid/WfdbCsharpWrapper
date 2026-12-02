@@ -30,6 +30,7 @@
  * _______________________________________________________________________________
  */
 using System;
+using System.IO;
 using NUnit.Framework;
 using Assert = NUnit.Framework.Legacy.ClassicAssert;
 using System.Collections.Generic;
@@ -40,6 +41,55 @@ namespace WfdbCsharpWrapper.Test
     [TestFixture]
     public class SignalTests
     {
+        [TestCase(SignalStorageFormat.Sf310Bit, false)]
+        [TestCase(SignalStorageFormat.Sf311Bit, false)]
+        [TestCase(SignalStorageFormat.Sf310Bit, true)]
+        [TestCase(SignalStorageFormat.Sf311Bit, true)]
+        public void PackedSignalReadsStopAtTheDeclaredEnd(SignalStorageFormat format, bool highResolution)
+        {
+            string directory = $"wfdb-signal-{Guid.NewGuid():N}";
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "packed");
+            int samplesPerFrame = highResolution ? 2 : 1;
+            int[] expected = highResolution
+                ? [1, 2, 3, 4, 5, 6, Sample.InvalidSampleAduValue, 8]
+                : [1, 2, 3, Sample.InvalidSampleAduValue, 5];
+
+            try
+            {
+                using (var output = Record.Create(path, 125))
+                {
+                    output.AddSignal(new Signal { Format = format, SamplesPerFrame = samplesPerFrame });
+                    foreach (int[] frame in expected.Chunk(samplesPerFrame))
+                        output.WriteFrame(frame);
+                    output.Save();
+                }
+
+                Wfdb.SetGVMode(highResolution ? GVMode.HighRes : GVMode.LowRes);
+                using var input = new Record(path);
+                input.Open();
+                var signal = input[0];
+                int last = expected.Length - 1;
+
+                Assert.AreEqual(expected[last], signal.ReadNext((Time)last).Adu);
+                Assert.IsTrue(signal.IsEof);
+                Assert.Throws<InvalidOperationException>(() => signal.ReadNext());
+                Assert.Throws<InvalidOperationException>(() => signal.ReadNext((Time)expected.Length));
+                Assert.IsEmpty(signal.ReadToEnd());
+
+                signal.Seek(last - 1);
+                Assert.Throws<ArgumentOutOfRangeException>(() => signal.ReadNext(3));
+                Assert.Throws<ArgumentOutOfRangeException>(() => signal.ReadNext(last - 1, 3));
+                Assert.AreEqual(expected.Skip(last - 1), signal.ReadToEnd().Select(sample => sample.Adu));
+                Assert.AreEqual(expected, signal.ReadAll().Select(sample => sample.Adu));
+            }
+            finally
+            {
+                Wfdb.SetGVMode(GVMode.LowRes);
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
         [TearDown]
         public void FreeResources()
         {

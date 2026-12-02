@@ -339,6 +339,8 @@ namespace WfdbCsharpWrapper
             get
             {
                 EnsureReadable();
+                if (Record?.GetPackedEndPosition() is long end)
+                    return (int)CurrentTime >= end;
                 return this.CurrentTime == this.Duration;
             }
         }
@@ -368,6 +370,17 @@ namespace WfdbCsharpWrapper
         public void Seek(Time t)
         {
             EnsureReadable();
+            if (Record?.GetPackedEndPosition() is long end)
+            {
+                long position = Math.Abs((long)(int)t);
+                // tnextvec scans for the next nonmissing value and can land on packed padding.
+                if (position >= end || position > int.MaxValue || PInvoke.isigsettime(position) < 0)
+                    throw new InvalidOperationException("EOF reached or improper seek.");
+
+                RegisterSignalTime(this, (int)position);
+                return;
+            }
+
             var ret = PInvoke.tnextvec((int)this.Number, t);
             if (ret == -1)
                 throw new InvalidOperationException("EOF reached or improper seek.");
@@ -389,7 +402,17 @@ namespace WfdbCsharpWrapper
         public Sample ReadNext(Time t)
         {
             this.Seek(t);
-            return this.ReadNext();
+            var digitalValues = new int[this.Record.signals.Count];
+            var ret = PInvoke.GetVectorNative(digitalValues);
+            if (ret == -1) // EoF
+                throw new InvalidOperationException("Failure : EOF reached");
+            if (ret == -3)
+                throw new NotSupportedException("Unexpected physical end of file.");
+            if (ret == -4)
+                throw new NotSupportedException("Checksum error.");
+            int channel = this.Number;
+            RegisterSignalTime(this, this.CurrentTime + 1);
+            return new Sample(digitalValues[channel], channel);
         }
 
 
@@ -413,6 +436,7 @@ namespace WfdbCsharpWrapper
                 throw new ArgumentException(e.Message, "from");
             }
 
+            ValidatePackedReadCount(count);
             try
             {
                 samples = new List<Sample>(Sample.GetSamples(this, count));
@@ -439,18 +463,7 @@ namespace WfdbCsharpWrapper
         /// <returns>Sample at the next pointer location.</returns>
         public Sample ReadNext()
         {
-            this.Seek(this.CurrentTime);
-            var digitalValues = new int[this.Record.signals.Count];
-            var ret = PInvoke.GetVectorNative(digitalValues);
-            if (ret == -1) // EoF
-                throw new InvalidOperationException("Failure : EOF reached");
-            if (ret == -3)
-                throw new NotSupportedException("Unexpected physical end of file.");
-            if (ret == -4)
-                throw new NotSupportedException("Checksum error.");
-            int channel = this.Number;
-            RegisterSignalTime(this, this.CurrentTime + 1);
-            return new Sample(digitalValues[channel], channel);
+            return ReadNext(CurrentTime);
         }
 
         /// <summary>
@@ -471,6 +484,7 @@ namespace WfdbCsharpWrapper
             // Although it allows the calling code to manipulate each signal's data in isolation, the current implementation will only work in a singlethreaded context.
             // Concurrent access might result in an unpredictable behaviour.
             this.Seek(this.CurrentTime);
+            ValidatePackedReadCount(count);
             var samples = new List<Sample>(Sample.GetSamples(this, count));
 
             if (samples.Count < count)
@@ -481,6 +495,12 @@ namespace WfdbCsharpWrapper
             
             RegisterSignalTime(this, this.CurrentTime + count);
             return samples;
+        }
+
+        private void ValidatePackedReadCount(int count)
+        {
+            if (Record?.GetPackedEndPosition() is long end && count > end - (int)CurrentTime)
+                throw new ArgumentOutOfRangeException(nameof(count), "The number of remaining samples is less than the specified number");
         }
 
         /// <summary>
