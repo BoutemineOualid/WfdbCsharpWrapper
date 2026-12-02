@@ -708,7 +708,6 @@ namespace WfdbCsharpWrapper
             var definition = this;
             // Output channels describe the layout without pointing to a native input stream.
             definition.fileName = IntPtr.Zero;
-            definition.Group = 0;
             definition.SamplesPerFrame = Math.Max(1, definition.SamplesPerFrame);
             definition.BlockSize = 0;
             definition.InitValue = 0;

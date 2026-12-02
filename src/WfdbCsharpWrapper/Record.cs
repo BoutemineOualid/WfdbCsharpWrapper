@@ -177,26 +177,36 @@ namespace WfdbCsharpWrapper
         #endregion
 
         #region Methods
-        /// <summary>Adds an uncalibrated format 16 channel to a new output record.</summary>
+        /// <summary>Adds an uncalibrated format 16 channel to the current group.</summary>
         public void AddSignal()
         {
             AddSignal(SignalStorageFormat.Sf16Bit);
         }
 
-        /// <summary>Adds an uncalibrated channel in the specified format to a new output record.</summary>
+        /// <summary>Adds an uncalibrated channel in the specified format to the current group.</summary>
         public void AddSignal(SignalStorageFormat format)
         {
-            AddSignal(new Signal { Format = format });
+            AddSignal(format, signals.Count == 0 ? (Group)0 : signals[^1].Group);
+        }
+
+        /// <summary>Adds an uncalibrated channel to the current group or starts the next group.</summary>
+        public void AddSignal(SignalStorageFormat format, Group group)
+        {
+            AddSignal(new Signal { Format = format, Group = group });
         }
 
         /// <summary>Adds a channel to the output layout using the supplied signal metadata.</summary>
-        /// <remarks>Configure channels before the first frame. All channels in the output file must share a format.</remarks>
+        /// <remarks>Groups start at zero and occupy consecutive channels. Each group uses one file and one format.</remarks>
         public void AddSignal(Signal signal)
         {
             GetOutput().EnsureConfigurable();
             var format = SignalFileWriter.GetFormatInfo(signal.Format);
-            if (signals.Count > 0 && signals[0].Format != signal.Format)
-                throw new NotSupportedException("All channels in the same output file must use the same format.");
+            int group = signal.Group;
+            int previousGroup = signals.Count == 0 ? -1 : (int)signals[^1].Group;
+            if (group < 0 || group < previousGroup || group > previousGroup + 1)
+                throw new ArgumentException("Add channels in consecutive groups starting at zero.", nameof(signal));
+            if (group == previousGroup && signals[^1].Format != signal.Format)
+                throw new NotSupportedException("All channels in the same signal group must use the same format.");
             if (signal.SamplesPerFrame < 0)
                 throw new ArgumentOutOfRangeException(nameof(signal), "Samples per frame cannot be negative.");
             SignalFileWriter.ValidateMetadata(signal);
@@ -207,7 +217,18 @@ namespace WfdbCsharpWrapper
         public void RemoveSignal(int index)
         {
             GetOutput().EnsureConfigurable();
+            int group = signals[index].Group;
             signals.RemoveAt(index);
+            if ((index > 0 && (int)signals[index - 1].Group == group) ||
+                (index < signals.Count && (int)signals[index].Group == group))
+                return;
+
+            for (int channel = index; channel < signals.Count; channel++)
+            {
+                var signal = signals[channel];
+                signal.Group = (int)signal.Group - 1;
+                signals[channel] = signal;
+            }
         }
 
         /// <summary>Writes a frame with each channel's samples together, in channel order.</summary>
@@ -250,6 +271,7 @@ namespace WfdbCsharpWrapper
         public List<Sample[]> GetSamples(int numberOfSamples)
         {
             EnsureInput();
+            numberOfSamples = LimitPackedRead(numberOfSamples, wholeFrames: false);
             return new List<Sample[]>(Sample.GetSamples(numberOfSamples, this.signals.Count));
         }
 
@@ -263,6 +285,7 @@ namespace WfdbCsharpWrapper
             ArgumentOutOfRangeException.ThrowIfNegative(numberOfFrames);
 
             int width = GetFrameWidth(signals);
+            numberOfFrames = LimitPackedRead(numberOfFrames, wholeFrames: true);
             var frames = new List<int[]>();
             while (frames.Count < numberOfFrames)
             {
@@ -275,6 +298,24 @@ namespace WfdbCsharpWrapper
                 frames.Add(frame);
             }
             return frames;
+        }
+
+        private int LimitPackedRead(int requested, bool wholeFrames)
+        {
+            if (requested <= 0 || !signals.Exists(signal => signal.Format is SignalStorageFormat.Sf310Bit or SignalStorageFormat.Sf311Bit) ||
+                PInvoke.getifreq() != PInvoke.sampfreq(null))
+                return requested;
+
+            int samplesPerFrame = PInvoke.getspf();
+            if (!wholeFrames && samplesPerFrame != 1)
+                return requested;
+
+            // WFDB can decode packed-block padding as a zero sample beyond the declared end.
+            long end = (long)PInvoke.GetNativeTime("e").Value;
+            long position = (long)PInvoke.GetNativeTime("i").Value;
+            return end > 0 && position >= 0
+                ? (int)Math.Min(requested, Math.Max(0, (end - position) / samplesPerFrame))
+                : requested;
         }
 
         internal static int GetFrameWidth(IReadOnlyList<Signal> signals)
