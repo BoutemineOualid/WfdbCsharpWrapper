@@ -195,6 +195,7 @@ namespace WfdbCsharpWrapper
             if (numberOfSamples == 0)
                 yield break;
 
+            signal.EnsureReadable();
             var digitalValues = new int[signal.Record.signals.Count];
             int channel = signal.Number;
             for (int i = 0; i < numberOfSamples; i++)

@@ -41,6 +41,61 @@ namespace WfdbCsharpWrapper.Test
     [TestFixture]
     public class SignalTests
     {
+        [TestCase("duplicate")]
+        [TestCase("0")]
+        public void ChannelIdentityComesFromOpenOrderEvenWhenDescriptionsMatch(string description)
+        {
+            string directory = $"wfdb-signal-{Guid.NewGuid():N}";
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "identity");
+            try
+            {
+                using (var output = Record.Create(path, 125))
+                {
+                    output.AddSignal(new Signal { Format = SignalStorageFormat.Sf16Bit, Description = description });
+                    output.AddSignal(new Signal { Format = SignalStorageFormat.Sf16Bit, Description = description });
+                    output.WriteFrame([11, 21]);
+                    output.WriteFrame([12, 22]);
+                    output.Save();
+                }
+
+                Assert.AreEqual(2, PInvoke.isigopen(path, new Signal[2], 2));
+                var first = new Sample[2];
+                var second = new Sample[2];
+                Assert.AreEqual(2, PInvoke.getvec(first));
+                Assert.AreEqual(2, PInvoke.getvec(second));
+
+                using var input = new Record(path);
+                input.Open();
+                var left = input[0];
+                var right = input[1];
+                var rightCopy = right;
+                Assert.AreEqual(0, left.Number);
+                Assert.AreEqual(1, right.Number);
+                Assert.AreEqual(first[1].Adu, right.ReadNext().Adu);
+                Assert.AreEqual(1, (int)rightCopy.CurrentTime);
+                Assert.AreEqual(0, (int)left.CurrentTime);
+                Assert.AreEqual(first[0].Adu, left.ReadNext().Adu);
+                var lastRight = rightCopy.ReadNext();
+                Assert.AreEqual(1, lastRight.SignalNumber);
+                Assert.AreEqual(second[1].Adu, lastRight.Adu);
+
+                input.Seek(0);
+                Assert.AreEqual(0, (int)left.CurrentTime);
+                Assert.AreEqual(0, (int)right.CurrentTime);
+                Assert.AreEqual(first[1].Adu, right.ReadNext().Adu);
+
+                input.Open();
+                Assert.Throws<InvalidOperationException>(() => right.ReadNext());
+                Assert.AreEqual(first[1].Adu, input[1].ReadNext().Adu);
+            }
+            finally
+            {
+                Wfdb.Quit();
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
         [TestCase(SignalStorageFormat.Sf310Bit, false)]
         [TestCase(SignalStorageFormat.Sf311Bit, false)]
         [TestCase(SignalStorageFormat.Sf310Bit, true)]

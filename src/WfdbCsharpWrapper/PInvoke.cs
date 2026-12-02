@@ -44,6 +44,7 @@ namespace WfdbCsharpWrapper
         internal const string WfdbPath = "wfdb";
         internal static readonly object SignalOutputLock = new();
         internal static SignalFileWriter ManagedSignalOutput { get; private set; }
+        internal static object InputSession { get; private set; } = new();
         private static bool rawSignalOutputOpen;
 
         // WFDB retains a pushed-back annotation's auxiliary pointer until it reads or closes the stream.
@@ -210,7 +211,41 @@ namespace WfdbCsharpWrapper
         public static extern int isgsettime(int sgroup, long t);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isigopen")]
-        public static extern int isigopen(string record, [In, Out] Signal[] siarray, int nsig);
+        private static extern int OpenInputSignalsNative(string record, [In, Out] NativeSignal[] siarray, int nsig);
+
+        public static int isigopen(string record, Signal[] siarray, int nsig)
+        {
+            var native = ToNativeSignals(siarray);
+            int status = OpenInputSignals(record, native, nsig);
+            CopyOpenedSignals(siarray, native, nsig, status);
+            return status;
+        }
+
+        internal static int OpenInputSignals(string record, NativeSignal[] signals, int count)
+        {
+            InputSession = new();
+            return OpenInputSignalsNative(record, signals, count);
+        }
+
+        private static NativeSignal[] ToNativeSignals(Signal[] signals)
+        {
+            if (signals == null)
+                return null;
+            var native = new NativeSignal[signals.Length];
+            for (int index = 0; index < signals.Length; index++)
+                native[index] = signals[index].ToNative();
+            return native;
+        }
+
+        private static void CopyOpenedSignals(Signal[] signals, NativeSignal[] native, int requested, int status)
+        {
+            if (signals == null || status <= 0)
+                return;
+
+            int count = (int)Math.Min(signals.Length, Math.Min(Math.Abs((long)requested), status));
+            for (int index = 0; index < count; index++)
+                signals[index] = Signal.FromNative(native[index]);
+        }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "isigsettime")]
         public static extern int isigsettime(long t);
@@ -242,28 +277,30 @@ namespace WfdbCsharpWrapper
         public static extern void oannclose(int an);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "osigfopen")]
-        private static extern int OpenSignalOutputNative([In] Signal[] siarray, int nsig);
+        private static extern int OpenSignalOutputNative([In] NativeSignal[] siarray, int nsig);
 
         public static int osigfopen(Signal[] siarray, int nsig)
         {
             lock (SignalOutputLock)
             {
                 EnsureRawSignalOutputAvailable();
-                int status = OpenSignalOutputNative(siarray, nsig);
+                int status = OpenSignalOutputNative(ToNativeSignals(siarray), nsig);
                 rawSignalOutputOpen = status > 0;
                 return status;
             }
         }
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "osigopen")]
-        private static extern int OpenSignalOutputFromHeaderNative(string record, [In, Out] Signal[] siarray, int nsig);
+        private static extern int OpenSignalOutputFromHeaderNative(string record, [In, Out] NativeSignal[] siarray, int nsig);
 
         public static int osigopen(string record, Signal[] siarray, int nsig)
         {
             lock (SignalOutputLock)
             {
                 EnsureRawSignalOutputAvailable();
-                int status = OpenSignalOutputFromHeaderNative(record, siarray, nsig);
+                var native = ToNativeSignals(siarray);
+                int status = OpenSignalOutputFromHeaderNative(record, native, nsig);
+                CopyOpenedSignals(siarray, native, nsig, status);
                 rawSignalOutputOpen = status > 0 || (rawSignalOutputOpen && record.StartsWith("+", StringComparison.Ordinal));
                 return status;
             }
@@ -311,7 +348,7 @@ namespace WfdbCsharpWrapper
                 throw new InvalidOperationException("Close the active WFDB signal output before opening another.");
         }
 
-        internal static void OpenManagedSignalOutput(SignalFileWriter owner, Signal[] signals)
+        internal static void OpenManagedSignalOutput(SignalFileWriter owner, NativeSignal[] signals)
         {
             int status = OpenSignalOutputNative(signals, signals.Length);
             if (status == signals.Length)
@@ -388,10 +425,10 @@ namespace WfdbCsharpWrapper
         public static extern void setgvmode(int mode);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setheader")]
-        private static extern int SetHeaderNative(string record, [In, Out] Signal[] siarray, int nsig);
+        private static extern int SetHeaderNative(string record, [In] NativeSignal[] siarray, int nsig);
 
         public static int setheader(string record, Signal[] siarray, int nsig)
-            => UseRawSignalOutput(() => SetHeaderNative(record, siarray, nsig));
+            => UseRawSignalOutput(() => SetHeaderNative(record, ToNativeSignals(siarray), nsig));
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "setibsize")]
         public static extern int setibsize(int size);
@@ -581,11 +618,14 @@ namespace WfdbCsharpWrapper
         public static extern int wfdbgetstart(int s);
 
         [DllImport(WfdbPath, CallingConvention = CallingConvention.Cdecl, EntryPoint = "wfdbinit")]
-        private static extern int WfdbInitNative(string record, [In, Out] Annotator[] aiarray, int nann, [In, Out] Signal[] siarray, int nsig);
+        private static extern int WfdbInitNative(string record, [In, Out] Annotator[] aiarray, int nann, [In, Out] NativeSignal[] siarray, int nsig);
 
         public static int wfdbinit(string record, Annotator[] aiarray, int nann, Signal[] siarray, int nsig)
         {
-            int status = WfdbInitNative(record, aiarray, nann, siarray, nsig);
+            var native = ToNativeSignals(siarray);
+            InputSession = new();
+            int status = WfdbInitNative(record, aiarray, nann, native, nsig);
+            CopyOpenedSignals(siarray, native, nsig, status);
             ResetReplacedAnnotationStreams(record);
             return status;
         }
@@ -609,6 +649,7 @@ namespace WfdbCsharpWrapper
         {
             lock (SignalOutputLock)
             {
+                InputSession = new();
                 WfdbQuitNative();
                 ManagedSignalOutput = null;
                 rawSignalOutputOpen = false;
