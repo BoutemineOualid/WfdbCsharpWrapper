@@ -142,6 +142,30 @@ dotnet run --project examples/WfdbCsharpWrapper.Examples -- example10 100s
 
 Examples 2 and 10 use fixed output annotator names. Running either again replaces its output annotation file.
 
+## Run the WFDB utility examples
+
+Run from the repository root with the native WFDB library available. These commands use the bundled record directly because they only read it. Run the examples project without arguments or with `--help` to list the available commands.
+
+```sh
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- exannstr
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- exgetann atr examples/WfdbCsharpWrapper.Examples/data/100s 5
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- exgetvec examples/WfdbCsharpWrapper.Examples/data/100s 5
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- pgain examples/WfdbCsharpWrapper.Examples/data/100s
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- psamples examples/WfdbCsharpWrapper.Examples/data/100s 5
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- psamplex examples/WfdbCsharpWrapper.Examples/data/100s 250 1 0.1
+dotnet run --project examples/WfdbCsharpWrapper.Examples -- wfdbversion
+```
+
+| Utility | Result |
+| --- | --- |
+| `exannstr` | Lists annotation codes, mnemonics, and descriptions from the native and managed APIs. |
+| `exgetann` | Compares native and managed annotation reads. The optional count defaults to 10, and an optional start sample can follow it. |
+| `exgetvec` | Compares native and managed sample vectors. The optional count defaults to 10, and an optional start sample can follow it. |
+| `pgain` | Prints channel gains from native descriptors and managed signals. |
+| `psamples` | Prints digital and physical values, plus microvolts for channels measured in millivolts. The optional count defaults to 10. |
+| `psamplex` | Compares native and managed reads at the requested rate in Hz. Start and duration accept WFDB times, with each defaulting to one second. |
+| `wfdbversion` | Prints the loaded native WFDB version through both APIs. |
+
 ## Run the writing examples
 
 Run from the repository root with the native library available to the example application. Pass record paths without extensions. The following commands create `capture`, copy up to ten frames to `capture_copy`, and write `capture_copy.notes`. Choose a new annotator name to preserve an existing annotation file.

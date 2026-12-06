@@ -1,4 +1,4 @@
-﻿/*_______________________________________________________________________________
+/*_______________________________________________________________________________
  * wfdbcsharpwrapper:
  * ------------------
  * A .NET library that encapsulates the wfdb library.
@@ -35,60 +35,28 @@ using System;
 
 namespace WfdbCsharpWrapper.Examples
 {
-    class pgain
+    internal static class PGain
     {
-        static void Main(string[] args)
+        internal static int Run(string[] args)
         {
-            UsingPInvoke();
-            UsingSignal();
-            UsingRecord();
-            Console.Read();
+            if (args.Length != 1)
+                return ExampleIo.Usage("pgain <record>");
+
+            Console.WriteLine("PInvoke.isigopen");
+            var descriptors = ExampleIo.OpenSignalDescriptors(args[0]);
+            for (int index = 0; index < descriptors.Length; index++)
+                Print(index, descriptors[index].Gain);
+            ExampleIo.Close();
+
+            Console.WriteLine("Record.Signals");
+            using var record = new Record(args[0]);
+            record.Open();
+            foreach (var signal in record.Signals)
+                Print(signal.Number, signal.Gain);
+            return 0;
         }
 
-        private static void UsingPInvoke()
-        {
-            Console.WriteLine("pgain Using PInvoke call");
-            int i, nsig;
-            Signal[] siarray;
-
-            nsig = PInvoke.isigopen("data/100s", null, 0);
-            if (nsig < 1)
-                return;
-            siarray = new Signal[nsig];
-            nsig = PInvoke.isigopen("data/100s", siarray, nsig);
-            for (i = 0; i < nsig; i++)
-            {
-                Console.Write("signal {0} gain = {1}\n", i, siarray[i].Gain);
-            }
-            PInvoke.wfdbquit();
-        }
-
-        private static void UsingSignal()
-        {
-            Console.WriteLine("pgain Using Signal Class");
-            var signals = Signal.GetSignals("data/100s");
-            int counter = 0; 
-            foreach (var signal in signals)
-            {
-                Console.WriteLine("Signal {0} gain = {1}", counter, signal.Gain);
-                counter++;
-            }
-            Wfdb.Quit();
-        }
-
-        private static void UsingRecord()
-        {
-            Console.WriteLine("pgain Using Record Class");
-            using (var record = new Record("data/100s"))
-            {
-                record.Open();
-                int counter = 0;
-                foreach (var signal in record)// or (var signal in record.Signals)
-                {
-                    Console.WriteLine("Signal {0} gain = {1}", counter, signal.Gain);
-                    counter++;
-                }
-            }
-        }
+        private static void Print(int channel, Gain gain) =>
+            Console.WriteLine(FormattableString.Invariant($"Signal {channel}: {gain.Value:G}"));
     }
 }

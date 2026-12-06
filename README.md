@@ -94,6 +94,7 @@ See the [annotation quickstart](docs/quickstart.md#write-annotations) for the or
 ## Documentation
 
 - [Quickstart](docs/quickstart.md) for reading and writing signals and annotations.
+- [Runnable examples](docs/quickstart.md#run-the-wfdb-programmers-guide-examples) for the numbered guide examples and utility commands.
 - [Native setup](docs/native-setup.md) for Linux, Windows, and macOS.
 - [Interop notes](docs/interop.md) for contributors working on the C bindings.
 - [NuGet packages and releases](docs/nuget.md) for downloading, installing, and building packages.

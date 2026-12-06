@@ -3,7 +3,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <OutputType>Exe</OutputType>
-    <StartupObject>WfdbCsharpWrapper.Examples.example3</StartupObject>
   </PropertyGroup>
 
   <ItemGroup>

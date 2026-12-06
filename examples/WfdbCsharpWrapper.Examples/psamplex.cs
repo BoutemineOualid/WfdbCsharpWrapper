@@ -1,4 +1,4 @@
-﻿/*_______________________________________________________________________________
+/*_______________________________________________________________________________
  * wfdbcsharpwrapper:
  * ------------------
  * A .NET library that encapsulates the wfdb library.
@@ -31,81 +31,56 @@
  * _______________________________________________________________________________
  */
 using System;
+using System.Globalization;
+using System.IO;
 
 namespace WfdbCsharpWrapper.Examples
 {
-    public class psamplex
+    internal static class PSamplex
     {
-        static void Main(string[] args)
+        internal static int Run(string[] args)
         {
-            Console.WriteLine("Enter the sampling frequency");
-            int frequency;
-            int.TryParse(Console.ReadLine(), out frequency);
-            UsingPInvoke(frequency);
-            UsingWfdbClasses(frequency);
-            Console.Read();
+            if (args.Length is < 2 or > 4)
+                return ExampleIo.Usage("psamplex <record> <frequency-hz> [start [duration]]");
+
+            double frequency = double.Parse(args[1], CultureInfo.InvariantCulture);
+            if (!double.IsFinite(frequency) || frequency <= 0)
+                throw new ArgumentException("Specify a finite, positive input frequency.");
+            string startTime = args.Length > 2 ? args[2] : "1";
+            string duration = args.Length > 3 ? args[3] : "1";
+
+            Console.WriteLine("PInvoke.getvec");
+            int channels = ExampleIo.OpenSignals(args[0]);
+            SetFrequency(frequency);
+            (int start, int count) = GetRange(startTime, duration);
+            ExampleIo.SeekSignals(start);
+            ExampleIo.PrintNativeVectors(channels, count);
+            ExampleIo.Close();
+
+            Console.WriteLine("Record.GetSamples");
+            using var record = new Record(args[0]);
+            record.Open();
+            SetFrequency(frequency);
+            (start, count) = GetRange(startTime, duration);
+            record.Seek(start);
+            foreach (var vector in record.GetSamples(count))
+                ExampleIo.PrintVector(vector);
+            return 0;
         }
 
-        private static void UsingWfdbClasses(int frequency)
+        private static void SetFrequency(double frequency)
         {
-            try
-            {
-                Frequency f = frequency;
-                Time t = 0, t0 = 0, t1 = 0;
-
-                using (var record = new Record("data/100s"))
-                {
-                    record.Open();
-                    if (f <= 0)
-                        f = record.SamplingFrequency;
-
-                    Frequency.InputFrequency = f;
-                    t0 = Time.Parse("1");
-                    record.Seek(t);
-                    t1 = Time.Parse("2");
-                    for (t = t0; t <= t1; t++)
-                    {
-                        Console.WriteLine("{0}\t{1}", record[0].ReadNext(), record[1].ReadNext());
-                    }
-
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(ex.Message);
-            }   
+            if (frequency != PInvoke.sampfreq(null) && PInvoke.SetInputFrequency(frequency) < 0)
+                throw new IOException(Wfdb.LastErrorMessage);
         }
 
-        private static void UsingPInvoke(int frequency)
+        private static (int Start, int Count) GetRange(string startTime, string duration)
         {
-            try
-            {
-                Frequency f = frequency;
-                Sample[] v = new Sample[2];
-                Signal[] s = new Signal[2];
-                Time t = 0, t0 = 0, t1 = 0;
-
-                if (f <= 0)
-                    f = PInvoke.sampfreq("data/100s");
-
-                if (PInvoke.isigopen("data/100s", s, 2) < 1)
-                    return;
-                if (PInvoke.SetInputFrequency(f) < 0)
-                    throw new InvalidOperationException(Wfdb.LastErrorMessage);
-                t0 = PInvoke.strtim("1");
-                PInvoke.isigsettime(t);
-                t1 = PInvoke.strtim("2");
-                for (t = t0; t <= t1; t++)
-                {
-                    if (PInvoke.getvec(v) < 0)
-                        break;
-                    Console.WriteLine("{0}\t{1}", v[0], v[1]);
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(ex.Message);
-            }
+            int start = Time.Parse(startTime);
+            int count = Time.Parse(duration);
+            if (start < 0 || count < 1)
+                throw new ArgumentException("Specify a nonnegative start and a positive duration.");
+            return (start, count);
         }
     }
 }

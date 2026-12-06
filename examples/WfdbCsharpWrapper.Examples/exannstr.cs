@@ -1,40 +1,24 @@
-﻿using System;
+using System;
 using System.Runtime.InteropServices;
 
 namespace WfdbCsharpWrapper.Examples
 {
-    public class exannstr
+    internal static class ExAnnStr
     {
-        static void Main(string[] args)
+        internal static int Run(string[] args)
         {
-            UsingPInvoke();
-            UsingWrapperClasses();
-            Console.ReadLine();
-        }
+            if (args.Length != 0)
+                return ExampleIo.Usage("exannstr");
 
-        private static void UsingWrapperClasses()
-        {
-            Console.WriteLine("Code\tMnemonic\tDescription\n");
-            for (int i = 1; i <= AnnotationCode.ACMax; i++)
+            Console.WriteLine("Code\tNative mnemonic\tManaged mnemonic\tNative description\tManaged description");
+            for (int code = 1; code <= AnnotationCode.ACMax; code++)
             {
-                Console.WriteLine("{0}\t{1}", i, ((AnnotationCode)i).ToString()); // or .String;
-                if (!string.IsNullOrEmpty(((AnnotationCode)i).Description))
-                    Console.WriteLine("\t{0}", ((AnnotationCode)i).Description);
-                Console.WriteLine();
-            }            
-        }
-
-        private static void UsingPInvoke()
-        {
-            Console.WriteLine("Code\tMnemonic\tDescription\n");
-            for (int i = 1; i <= AnnotationCode.ACMax; i++)
-            {
-                Console.WriteLine("{0}\t{1}", i, PInvoke.annstr(i));
-                string description = Marshal.PtrToStringAuto(PInvoke.anndesc(i));
-                if (!string.IsNullOrEmpty(description))
-                    Console.WriteLine("\t{0}", description);
-                Console.WriteLine();
-            }            
+                var annotation = (AnnotationCode)(byte)code;
+                string mnemonic = Marshal.PtrToStringAnsi(PInvoke.annstr(code));
+                string description = Marshal.PtrToStringAnsi(PInvoke.anndesc(code));
+                Console.WriteLine($"{code}\t{mnemonic}\t{annotation}\t{description}\t{annotation.Description}");
+            }
+            return 0;
         }
     }
 }
