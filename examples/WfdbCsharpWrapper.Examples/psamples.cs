@@ -1,4 +1,4 @@
-﻿/*_______________________________________________________________________________
+/*_______________________________________________________________________________
  * wfdbcsharpwrapper:
  * ------------------
  * A .NET library that encapsulates the wfdb library.
@@ -32,78 +32,41 @@
  */
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 
 namespace WfdbCsharpWrapper.Examples
 {
-    class psamples
+    internal static class PSamples
     {
-        static void Main(string[] args)
+        internal static int Run(string[] args)
         {
-            UsingPInvoke();
-            UsingWrapperClasses();
-            Console.Read();
-        }
+            if (args.Length is < 1 or > 2)
+                return ExampleIo.Usage("psamples <record> [count]");
 
-        public static void UsingPInvoke()
-        {
-            Console.WriteLine("psamples using PInvoke calls");
-            int i;
-            Sample[] v = new Sample[2];
-            Signal[] s = new Signal[2];
-
-            if (PInvoke.isigopen("data/100s", s, 2) < 1)
-                return;
-            for (i = 0; i < 10; i++)
-            {
-                if (PInvoke.getvec(v) < 0)
-                    break;
-                Console.WriteLine("{0}\t{1}", v[0], v[1]);
-            }
-        }
-
-        public static void UsingWrapperClasses()
-        {
-            var record = new Record("data/100s");
+            int count = args.Length == 2 ? ExampleIo.ParseSampleCount(args[1]) : 10;
+            using var record = new Record(args[0]);
             record.Open();
+            Console.WriteLine(FormattableString.Invariant($"Record {record.Name} at {record.SamplingFrequency.Value:G} Hz"));
+            var signals = record.Signals.ToArray();
+            foreach (var signal in signals)
+                Console.WriteLine($"Signal {signal.Number}: {signal.Description} ({signal.Units ?? "mV"})");
 
-            Console.WriteLine("Record Name : " + record.Name);
-            Console.WriteLine("Record Info : " + record.Info);
-            Console.WriteLine("Record's Sampling Frequency : " + record.SamplingFrequency);
-
-            Console.WriteLine("Available signals.");
-
-            foreach (Signal signal in record.Signals)
+            Console.WriteLine("Sample\tSignal\tADU\tPhysical value\tMicrovolts");
+            int index = 0;
+            foreach (var vector in record.GetSamples(count))
             {
-
-                Console.WriteLine("=====================================");
-                Console.WriteLine("Signal's Name : " + signal.FileName);
-                Console.WriteLine("Signal's Description : " + signal.Description);
-                Console.WriteLine("Signal's Number of samples : " + signal.NumberOfSamples);
-                Console.WriteLine("Signal's First Sample : " + signal.InitValue);
-
-                Console.WriteLine("------------------------------------------");
-                Console.WriteLine("Showing the first 10 samples of the signal");
-                Console.WriteLine("------------------------------------------");
-
-                List<Sample> samples = signal.ReadNext(10).ToList();
-
-                for (int i = 0; i < samples.Count; i++)
+                foreach (var sample in vector)
                 {
-                    Console.WriteLine("Sample " + i + " Value (adu) = " + samples[i].Adu);
-                    Console.WriteLine("             Value (microvolt) = " + samples[i].ToMicrovolts());
-                    Console.WriteLine("             Value (millivolt) = " + samples[i].ToPhys());
+                    int channel = sample.SignalNumber;
+                    bool missing = sample.Adu == Sample.InvalidSampleAduValue || channel < 0;
+                    string physical = missing ? "missing" : FormattableString.Invariant($"{sample.ToPhys():G6}");
+                    string microvolts = missing ? "missing" : (signals[channel].Units ?? "mV") == "mV"
+                        ? FormattableString.Invariant($"{sample.ToMicrovolts()}") : "n/a";
+                    Console.WriteLine($"{index}\t{channel}\t{sample.Adu}\t{physical}\t{microvolts}");
                 }
-
-                Console.WriteLine("--------------------------------------");
-
-                Console.WriteLine("=====================================");
+                index++;
             }
-
-
-            record.Dispose();
-
+            return 0;
         }
     }
 }

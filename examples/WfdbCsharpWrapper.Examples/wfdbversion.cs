@@ -1,4 +1,4 @@
-﻿/*_______________________________________________________________________________
+/*_______________________________________________________________________________
  * wfdbcsharpwrapper:
  * ------------------
  * A .NET library that encapsulates the wfdb library.
@@ -36,26 +36,16 @@ using System.Runtime.InteropServices;
 
 namespace WfdbCsharpWrapper.Examples
 {
-    public class wfdbversion
+    internal static class WfdbVersion
     {
-        static void Main(string[] args)
+        internal static int Run(string[] args)
         {
-            UsingPInvoke();
-            UsingWfdbClass();
-            Console.Read();
-        }
+            if (args.Length != 0)
+                return ExampleIo.Usage("wfdbversion");
 
-        private static void UsingPInvoke()
-        {
-            Console.WriteLine("Using PInvoke");
-            string result = Marshal.PtrToStringAnsi(PInvoke.wfdberror());
-            Console.WriteLine(result);
-        }
-
-        private static void UsingWfdbClass()
-        {
-            Console.WriteLine("Using Wfdb Class");
-            Console.WriteLine(Wfdb.LastErrorMessage);
+            Console.WriteLine($"PInvoke.wfdbversion: {Marshal.PtrToStringAnsi(PInvoke.wfdbversion())}");
+            Console.WriteLine($"Wfdb.Version: {Wfdb.Version}");
+            return 0;
         }
     }
 }

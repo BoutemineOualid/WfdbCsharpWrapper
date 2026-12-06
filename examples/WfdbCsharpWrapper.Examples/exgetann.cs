@@ -1,4 +1,4 @@
-﻿/*_______________________________________________________________________________
+/*_______________________________________________________________________________
  * wfdbcsharpwrapper:
  * ------------------
  * A .NET library that encapsulates the wfdb library.
@@ -32,93 +32,47 @@
  */
 
 using System;
+using System.IO;
+using System.Linq;
 
 namespace WfdbCsharpWrapper.Examples
 {
-    public class exgetann
+    internal static class ExGetAnn
     {
-        static void Main(string[] args)
+        internal static int Run(string[] args)
         {
-            UsingPInvoke();
-            UsingAnnotatorClass1();
-            UsingAnnotatorClass2();
-            UsingAnnotatorClass3();
-            Console.Read();
+            if (args.Length is < 2 or > 4)
+                return ExampleIo.Usage("exgetann <annotator> <record> [count [start-sample]]");
+
+            int count = args.Length > 2 ? ExampleIo.ParseSampleCount(args[2]) : 10;
+            int start = args.Length > 3 ? ExampleIo.ParseSamplePosition(args[3]) : 0;
+            var annotator = new Annotator { Name = args[0], Stat = Stat.Read };
+
+            Console.WriteLine("PInvoke.getann");
+            ExampleIo.OpenAnnotations(args[1], annotator);
+            if (start != 0 && PInvoke.iannsettime(start) < 0)
+                throw new IOException(Wfdb.LastErrorMessage);
+            foreach (var annotation in ExampleIo.ReadAnnotations().Take(count))
+                Print(annotation);
+            ExampleIo.Close();
+
+            Console.WriteLine("Annotator.ReadNext");
+            annotator.Open(args[1]);
+            try
+            {
+                if (start != 0)
+                    annotator.Seek((Time)start);
+                foreach (var annotation in annotator.ReadNext(count))
+                    Print(annotation);
+            }
+            finally
+            {
+                annotator.Close();
+            }
+            return 0;
         }
 
-
-        private static void UsingPInvoke()
-        {
-            Console.WriteLine("exgetann Using PInvoke");
-            var annotator = new Annotator();
-            var annotation = new Annotation();
-
-            annotator.Name = "atr";
-            annotator.Stat = Stat.Read;
-            var ret = PInvoke.annopen("data/100s", ref annotator, 1);
-            if (ret < 0)
-                return;
-            while (PInvoke.getann(0, ref annotation) == 0)
-            {
-                Console.WriteLine(annotation.ToString());
-            }
-            PInvoke.wfdbquit();
-        }
-
-        public static void UsingAnnotatorClass1()
-        {
-            Console.WriteLine("exgetann Using Annotator.ReadAll method");
-            var annotator = new Annotator();
-            annotator.Name = "atr";
-            annotator.Stat = Stat.Read;
-            annotator.Open("data/100s");
-            foreach (var annotation in annotator.ReadAll())
-            {
-                Console.WriteLine(annotation.ToString());
-            }
-            annotator.Close();
-        }
-
-        public static void UsingAnnotatorClass2()
-        {
-            Console.WriteLine("exgetann Using Annotator.ReadNext(int count) method, reading 50 annotation.");
-            var annotator = new Annotator();
-            annotator.Name = "atr";
-            annotator.Stat = Stat.Read;
-            annotator.Open("data/100s");
-            
-            foreach (var annotation in annotator.ReadNext(50)) 
-            {
-                Console.WriteLine(annotation.ToString());
-            }
-
-            annotator.Close();
-        }
-
-        public static void UsingAnnotatorClass3()
-        {
-            Console.WriteLine("exgetann Using Annotator.IsEof and Annotator.ReadNext method.");
-            var annotator = new Annotator();
-            annotator.Name = "atr";
-            annotator.Stat = Stat.Read;
-            
-            annotator.Open("data/100s");
-
-            while (!annotator.IsEof)
-            {
-                var annotation = annotator.ReadNext();
-                Console.WriteLine(annotation);
-            }
-
-            Console.WriteLine("Seeking to 00:50:00");
-            annotator.Seek(Time.Parse("00:50:00.000"));
-            while (!annotator.IsEof)
-            {
-                var annotation = annotator.ReadNext();
-                Console.WriteLine(annotation);
-            }
-
-            annotator.Dispose();
-        }
+        private static void Print(Annotation annotation) =>
+            Console.WriteLine($"{(int)annotation.Time}\t{annotation.Type}\t{annotation.ChannelNumber}\t{annotation.Aux?.Split('\0', 2)[0]}");
     }
 }
