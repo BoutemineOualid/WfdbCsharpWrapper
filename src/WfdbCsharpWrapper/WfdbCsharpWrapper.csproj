@@ -7,6 +7,7 @@
     <PackageId>WfdbCsharpWrapper</PackageId>
     <VersionPrefix>1.0.0</VersionPrefix>
     <Authors>Oualid Boutemine</Authors>
+    <Copyright>Copyright © Oualid Boutemine 2009-2026</Copyright>
     <Description>Handwritten .NET bindings for reading and writing WFDB signals and standard annotations.</Description>
     <RepositoryUrl>https://github.com/BoutemineOualid/WfdbCsharpWrapper</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -16,6 +17,6 @@
 
   <ItemGroup>
     <None Include="../../docs/nuget.md" Pack="true" PackagePath="/" />
-    <None Include="../../tests/WfdbCsharpWrapper.Tests/native/source/wfdb-10.7.0/COPYING.LIB" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

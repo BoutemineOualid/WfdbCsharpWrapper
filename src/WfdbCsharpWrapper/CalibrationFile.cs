@@ -2,7 +2,7 @@
  * wfdbcsharpwrapper:
  * ------------------
  * A .NET library that encapsulates the wfdb library.
- * Copyright Boutemine Oualid, 2009-2010
+ * Copyright Boutemine Oualid, 2009-2026
  * Contact: boutemine.walid@hotmail.com
  * Project web page: wfdbcsharpwrapper.codeplex.com
  * Code Documentation : From WFDB Programmer's Guide BY George B. Moody
