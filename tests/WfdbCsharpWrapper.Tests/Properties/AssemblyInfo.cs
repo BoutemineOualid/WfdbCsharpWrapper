@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("Oualid BOUTEMINE")]
 [assembly: AssemblyProduct("WfdbCsharpWrapper.Test")]
-[assembly: AssemblyCopyright("Copyright © Oualid BOUTEMINE 2009-2016")]
+[assembly: AssemblyCopyright("Copyright © Oualid BOUTEMINE 2009-2026")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]
 

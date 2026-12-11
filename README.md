@@ -102,4 +102,6 @@ See the [annotation quickstart](docs/quickstart.md#write-annotations) for the or
 
 ## License
 
-The wrapper is distributed under the GNU Library General Public License, version 2 or later. [License text](LICENSE) · [Bundled WFDB libraries and notices](tests/WfdbCsharpWrapper.Tests/native/README.md)
+Copyright © 2009-2026 Oualid Boutemine.
+
+The wrapper is distributed under the GNU Library General Public License, version 2 or later (`LGPL-2.0-or-later`). [License text](LICENSE) · [Bundled WFDB libraries and notices](tests/WfdbCsharpWrapper.Tests/native/README.md)
