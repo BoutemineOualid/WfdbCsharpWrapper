@@ -3,8 +3,8 @@
  * ------------------
  * A .NET library that encapsulates the wfdb library.
  * Copyright Oualid BOUTEMINE, 2009-2026
- * Contact: boutemine.walid@hotmail.com
- * Project web page: https://github.com/oualidb/WfdbCsharpWrapper
+ * Contact: boutemine.oualid@hotmail.com
+ * Project web page: https://github.com/BoutemineOualid/WfdbCsharpWrapper
  * wfdb: 
  * -----
  * a library for reading and writing annotated waveforms (time series data)
