@@ -3,9 +3,8 @@
  * ------------------
  * A .NET library that encapsulates the wfdb library.
  * Copyright Oualid BOUTEMINE, 2009-2026
- * Contact: boutemine.walid@hotmail.com
- * https://github.com/oualidb/WfdbCsharpWrapper
- * Project web page: https://github.com/oualidb/WfdbCsharpWrapper
+ * Contact: boutemine.oualid@hotmail.com
+ * Project web page: https://github.com/BoutemineOualid/WfdbCsharpWrapper
  * Code Documentation : From WFDB Programmer's Guide BY George B. Moody
  * wfdb: 
  * -----
